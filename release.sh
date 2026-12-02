@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds every release binary of Tony into release/ with netv4.tnns embedded and profile-guided (pgo.uci).
+# Builds every release binary of Tony into release/ with netv5.tnns embedded and profile-guided (pgo.uci).
 # usage: ./release.sh            (JOBS=4 parallel builds by default)
 #        JOBS=8 ./release.sh
 set -u
 cd "$(dirname "$0")"
 
-VERSION=1.0
-NET=netv4.tnns
+VERSION=2.0
+NET=netv5.tnns
 JOBS=${JOBS:-4}
 
 mkdir -p release

@@ -8,15 +8,15 @@ You can find it on Lichess under the name [`TonyEngine`](https://lichess.org/@/T
 
 Here are its current ratings:
 
-[![lichess-rapid](https://lichess-shield.vercel.app/api?username=TonyEngine&format=bullet)](https://lichess.org/@/TonyEngine/perf/bullet)
-[![lichess-rapid](https://lichess-shield.vercel.app/api?username=TonyEngine&format=blitz)](https://lichess.org/@/TonyEngine/perf/blitz)
-[![lichess-rapid](https://lichess-shield.vercel.app/api?username=TonyEngine&format=rapid)](https://lichess.org/@/TonyEngine/perf/rapid)
+[![Lichess bullet](https://lichess-shield.vercel.app/api?username=TonyEngine&format=bullet)](https://lichess.org/@/TonyEngine/perf/bullet)
+[![Lichess blitz](https://lichess-shield.vercel.app/api?username=TonyEngine&format=blitz)](https://lichess.org/@/TonyEngine/perf/blitz)
+[![Lichess rapid](https://lichess-shield.vercel.app/api?username=TonyEngine&format=rapid)](https://lichess.org/@/TonyEngine/perf/rapid)
 
 ## Download
 
-- [Windows x86_64 AVX2](https://github.com/cturan/Tony/releases/download/1.0/tony-1.0-windows-x86_64-avx2.exe)
-- [Windows x86_64 AVX](https://github.com/cturan/Tony/releases/download/1.0/tony-1.0-windows-x86_64-avx.exe)
-- [macOS Apple silicon](https://github.com/cturan/Tony/releases/download/1.0/tony-1.0-macos-arm64-neon)
+- [Windows x86_64 AVX2](https://github.com/cturan/Tony/releases/download/2.0/tony-2.0-windows-x86_64-avx2.exe)
+- [Windows x86_64 AVX](https://github.com/cturan/Tony/releases/download/2.0/tony-2.0-windows-x86_64-avx.exe)
+- [macOS Apple silicon](https://github.com/cturan/Tony/releases/download/2.0/tony-2.0-macos-arm64-neon)
 
 Other builds are on the [releases page](https://github.com/cturan/Tony/releases).
 
@@ -24,10 +24,10 @@ Other builds are on the [releases page](https://github.com/cturan/Tony/releases)
 
 Lua 5.4 or newer.
 
-```
-lua t.lua tony.t --arch macos --cpu arm64 --instruction neon --gom netv4.tnns --pgo pgo.uci --output tony
-lua t.lua tony.t --arch linux --cpu x86_64 --instruction avx2 --gom netv4.tnns --pgo pgo.uci --output tony
-lua t.lua tony.t --arch windows --cpu x86_64 --instruction avx2 --gom netv4.tnns --pgo pgo.uci --output tony.exe
+```sh
+lua t.lua tony.t --arch macos --cpu arm64 --instruction neon --gom netv5.tnns --pgo pgo.uci --output tony
+lua t.lua tony.t --arch linux --cpu x86_64 --instruction avx2 --gom netv5.tnns --pgo pgo.uci --output tony
+lua t.lua tony.t --arch windows --cpu x86_64 --instruction avx2 --gom netv5.tnns --pgo pgo.uci --output tony.exe
 ```
 
 `--instruction` sets the instruction set. x86_64: `sse2`, `avx`, `avx2`, `avx512`, `avx512bw` (or `auto` for runtime dispatch). arm64: `neon`, `scalar`.
@@ -42,23 +42,37 @@ All release binaries (macOS, Linux, Windows; `neon`, `sse2`, `avx`, `avx2`, `avx
 
 ## Run
 
-`netv4.tnns` is embedded in the binaries. Another network file can be loaded with:
+`netv5.tnns` is embedded in the binaries. Another network file can be loaded with:
 
-```
-setoption name EvalFile value netv4.tnns
+```text
+setoption name EvalFile value netv5.tnns
 ```
 
 Options: `Threads`, `Hash`, `MultiPV`, `Ponder`, `EvalFile`, `SyzygyPath`, `SyzygyProbeDepth`, `Book`, `OwnBook`, `BookDepth`, `UCI_Chess960`, `UCI_ShowWDL`.
-
-## Network
-
-`netv4.tnns` (36 MB). Trained on [cturan/tony_nnue](https://huggingface.co/datasets/cturan/tony_nnue). The whole set was relabeled with `t1-256x10-rl-base-swa-3860000`, a small lc0 net. Most of the self-play games were generated with that same net.
-
-The final training stage also used publicly available [Lc0 data](https://storage.lczero.org/files/): Lc0 training games and positions evaluated with an Lc0 network. That data remains under the Lc0 license terms.
 
 ## License
 
 MIT, see [LICENSE](LICENSE).
 
-Syzygy probing is inspired by Ronald de Man's tablebase code.
+## Credits & Acknowledgements
 
+All code in this repository is written from scratch. The following works
+informed the design:
+
+- **Search, pruning, NNUE:** ideas from the chess programming literature and
+  open-source engines, especially [Stockfish](https://github.com/official-stockfish/Stockfish).
+- **Syzygy probing:** inspired by Ronald de Man's tablebase code. The Syzygy
+  tablebases themselves are his work.
+- **NNUE training data:** positions were sampled from three sources: the
+  [Lichess open database](https://database.lichess.org/) (CC0), games
+  published by the [Lc0](https://github.com/LeelaChessZero/lc0) project, and
+  this engine's own self-play. All positions were relabeled with
+  [TonyZero](https://huggingface.co/cturan/TonyZero), a 2B-parameter MCTS
+  model. Trained with [bullet](https://github.com/jw1912/bullet).
+- **T compiler SSA backend:** implements algorithms from
+  - Braun et al. (2013), *Simple and Efficient Construction of Static Single Assignment Form*
+  - Cooper, Harvey & Kennedy (2001), *A Simple, Fast Dominance Algorithm*
+  - Wimmer & Franz (2010), *Linear Scan Register Allocation on SSA Form*
+  - Granlund & Montgomery (1994), *Division by Invariant Integers using Multiplication*
+
+  ![](https://cturan.dev/b/tony-github.svg)

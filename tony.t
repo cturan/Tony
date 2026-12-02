@@ -9,14 +9,15 @@ sabit ROK=3;
 yapı Konum {
     tahta:u8[64]; bit_tahtası:u64[13]; renkler:u64[2]; şah:i64[2];
     sıra:i64; rok:i64; rok_kalesi:i64[4]; geçer:i64; elli:i64; tam:i64;
-    anahtar:u64; geçmiş:u64[AZAMİ_İZ]; iz_sayısı:i64; dönüşsüz:i64; yol:u64;
+    anahtar:u64; iz_sayısı:i64; dönüşsüz:i64; yol:u64; ağ_etkin:i64;
+    geçmiş:u64[AZAMİ_İZ];
 
-    ağ_etkin:i64; öz:i16[6144];
+    öz:i16[6144];
 }
 yapı İz {
     kare:u8[4]; taş:u8[4]; yeni:u8[4]; adet:i64;
     rok:i64; geçer:i64; elli:i64; tam:i64; anahtar:u64; yol:u64; dönüşsüz:i64;
-    tahta:u8[64]; dolu:u64; şah:u8[2];
+    dolu:u64; şah:u8[2];
 }
 
 yapı ŞahSorgusu { hedef:u64[7]; açan:u64; şah:i64; hazır:i64; özel:i64; }
@@ -43,7 +44,7 @@ genel ağ_eşli:i64=0;
 genel ayar_ilanı:i64=0;
 işlev ağı_bırak() {
     eğer ağ!=0 { eğer ağ_eşli>0 { dosya_eşlemeyi_bırak(ağ,ağ_eşli); } yoksa { hizalı_bırak(ağ); } }
-    ağ=0; ağ_eşli=0;
+    ağ=0; ağ_eşli=0; s8_netv4_hızlı=0; s8_netv4_değer=0; s8_netv5_hızlı=0; s8_netv5_değer=0; s8_att_etkin=0;
 }
 
 işlev büyük_ayır(n:i64):adres {
@@ -61,6 +62,7 @@ genel çıktı:dosya=0;
 
 genel at_alanı:u64[64]; genel şah_alanı:u64[64]; genel piyon_alanı:u64[128];
 genel kale_ışını:u64[64]; genel fil_ışını:u64[64];
+genel düz_komşu:u64[64]; genel çapraz_komşu:u64[64];
 genel aradaki_kareler:u64[4096]; genel aynı_hat:u64[4096];
 
 işlev yaz(m:adres) { dosya_yaz(m,metin_uzunluğu(m),çıktı); }
@@ -122,6 +124,7 @@ işlev geometriyi_kur() {
         at_alanı[a]=satranç_at(a); şah_alanı[a]=satranç_şah(a);
         piyon_alanı[a]=satranç_piyon(a,0); piyon_alanı[64+a]=satranç_piyon(a,1);
         kale_ışını[a]=kale_saldırısı(a,u64(0)); fil_ışını[a]=fil_saldırısı(a,u64(0));
+        düz_komşu[a]=şah_alanı[a]&kale_ışını[a]; çapraz_komşu[a]=şah_alanı[a]&fil_ışını[a];
         yinele(b:=0;b<64;b+=1) {
             dx:=b%8-a%8; dy:=b/8-a/8; i:=a*64+b;
             aradaki_kareler[i]=u64(0); aynı_hat[i]=u64(0);
@@ -221,11 +224,19 @@ işlev saldıranlar(k:Konum,s:i64,r:i64,d:u64):u64 {
 }
 işlev saldırıda(k:Konum,s:i64,r:i64,d:u64):i64 {
     a:=r*6;
-    dön ((piyon_alanı[(1-r)*64+s]&k.bit_tahtası[a+1])!=u64(0)) ||
-        ((at_alanı[s]&k.bit_tahtası[a+2])!=u64(0)) ||
-        ((fil_saldırısı(s,d)&(k.bit_tahtası[a+3]|k.bit_tahtası[a+5]))!=u64(0)) ||
-        ((kale_saldırısı(s,d)&(k.bit_tahtası[a+4]|k.bit_tahtası[a+5]))!=u64(0)) ||
-        ((şah_alanı[s]&k.bit_tahtası[a+6])!=u64(0));
+    eğer ((piyon_alanı[(1-r)*64+s]&k.bit_tahtası[a+1]) | (at_alanı[s]&k.bit_tahtası[a+2]) | (şah_alanı[s]&k.bit_tahtası[a+6]))!=u64(0) { dön 1; }
+    dq:=k.bit_tahtası[a+3]|k.bit_tahtası[a+5];
+    eğer (fil_ışını[s]&dq)!=u64(0) && (fil_saldırısı(s,d)&dq)!=u64(0) { dön 1; }
+    rq:=k.bit_tahtası[a+4]|k.bit_tahtası[a+5];
+    dön (kale_ışını[s]&rq)!=u64(0) && (kale_saldırısı(s,d)&rq)!=u64(0);
+}
+işlev saldırıda_hariç(k:Konum,s:i64,r:i64,d:u64,hariç:u64):i64 {
+    a:=r*6;
+    eğer (((piyon_alanı[(1-r)*64+s]&k.bit_tahtası[a+1]) | (at_alanı[s]&k.bit_tahtası[a+2]) | (şah_alanı[s]&k.bit_tahtası[a+6]))&hariç)!=u64(0) { dön 1; }
+    dq:=(k.bit_tahtası[a+3]|k.bit_tahtası[a+5])&hariç;
+    eğer (fil_ışını[s]&dq)!=u64(0) && (fil_saldırısı(s,d)&dq)!=u64(0) { dön 1; }
+    rq:=(k.bit_tahtası[a+4]|k.bit_tahtası[a+5])&hariç;
+    dön (kale_ışını[s]&rq)!=u64(0) && (kale_saldırısı(s,d)&rq)!=u64(0);
 }
 işlev şah_tehditte(k:Konum):i64 { dön saldırıda(k,k.şah[k.sıra],1-k.sıra,dolu(k)); }
 
@@ -288,31 +299,53 @@ işlev taş_geri_koy(k:Konum,s:i64,t:i64) {
     }
 }
 işlev ilerle(k:Konum,h:i64,g:İz) {
-    g.adet=0; g.rok=k.rok; g.geçer=k.geçer; g.elli=k.elli; g.tam=k.tam;
+    g.rok=k.rok; g.geçer=k.geçer; g.elli=k.elli; g.tam=k.tam;
     g.anahtar=k.anahtar; g.yol=k.yol; g.dönüşsüz=k.dönüşsüz;
     a:=kaynak(h); b:=hedef(h); ht:=hamle_türü(h); t:=i64(k.tahta[a]); r:=k.sıra;
     eğer k.geçer>=0 && geçer_yasal(k) { k.anahtar^=geçer_anahtarı[k.geçer%8]; }
     k.geçer=-1; k.elli+=1;
-    eğer tür(t)==1 || (ht!=ROK && k.tahta[b]!=u8(0)) { k.elli=0; }
-    eğer ht==ROK {
-        son:=r*56+seç(b>a,6,2); kale_son:=r*56+seç(b>a,5,3);
-        iz_kare(k,g,a); iz_kare(k,g,b); iz_kare(k,g,son); iz_kare(k,g,kale_son);
-        taş_koy(k,a,0); taş_koy(k,b,0); taş_koy(k,son,t); taş_koy(k,kale_son,r*6+4);
-        yinele(i:=0;i<g.adet;i+=1) { g.yeni[i]=k.tahta[i64(g.kare[i])]; }
-    } yoksa {
+    ba:=bit(a); bb:=bit(b); ab:=ba|bb;
+    eğer ht==0 {
+        eski_b:=i64(k.tahta[b]);
+        ana:=k.anahtar^sıra_anahtarı^taş_anahtarı[t*64+a]^taş_anahtarı[t*64+b];
+        eğer eski_b!=0 { ana^=taş_anahtarı[eski_b*64+b]; }
+        tt_öngetir(ana);
         g.kare[0]=u8(a); g.taş[0]=u8(t); g.yeni[0]=u8(0);
-        g.kare[1]=u8(b); g.taş[1]=k.tahta[b];
-        taş_koy(k,a,0);
-        eğer ht==GEÇERKEN {
-            s:=b+seç(r==0,-8,8);
-            g.kare[2]=u8(s); g.taş[2]=k.tahta[s]; g.yeni[2]=u8(0); g.adet=3;
-            taş_koy(k,s,0);
-        } yoksa { g.adet=2; }
-        yeni_t:=seç(ht>=4,r*6+ht-2,t);
-        taş_koy(k,b,yeni_t); g.yeni[1]=u8(yeni_t);
-        eğer ht==YARIM { k.geçer=(a+b)/2; }
+        g.kare[1]=u8(b); g.taş[1]=u8(eski_b); g.yeni[1]=u8(t); g.adet=2;
+        k.tahta[a]=u8(0); k.tahta[b]=u8(t);
+        k.bit_tahtası[t]^=ab; k.renkler[r]^=ab;
+        k.anahtar=ana;
+        eğer eski_b!=0 {
+            k.elli=0;
+            k.bit_tahtası[eski_b]^=bb; k.renkler[renk(eski_b)]^=bb;
+            eğer tür(eski_b)==6 { k.şah[renk(eski_b)]=-1; }
+        }
+        eğer tür(t)==1 { k.elli=0; }
+        yoksa eğer tür(t)==6 { k.şah[r]=b; }
+    } yoksa {
+        g.adet=0;
+        eğer tür(t)==1 || (ht!=ROK && k.tahta[b]!=u8(0)) { k.elli=0; }
+        eğer ht==ROK {
+            son:=r*56+seç(b>a,6,2); kale_son:=r*56+seç(b>a,5,3);
+            iz_kare(k,g,a); iz_kare(k,g,b); iz_kare(k,g,son); iz_kare(k,g,kale_son);
+            taş_koy(k,a,0); taş_koy(k,b,0); taş_koy(k,son,t); taş_koy(k,kale_son,r*6+4);
+            yinele(i:=0;i<g.adet;i+=1) { g.yeni[i]=k.tahta[i64(g.kare[i])]; }
+        } yoksa {
+            g.kare[0]=u8(a); g.taş[0]=u8(t); g.yeni[0]=u8(0);
+            g.kare[1]=u8(b); g.taş[1]=k.tahta[b];
+            taş_koy(k,a,0);
+            eğer ht==GEÇERKEN {
+                s:=b+seç(r==0,-8,8);
+                g.kare[2]=u8(s); g.taş[2]=k.tahta[s]; g.yeni[2]=u8(0); g.adet=3;
+                taş_koy(k,s,0);
+            } yoksa { g.adet=2; }
+            yeni_t:=seç(ht>=4,r*6+ht-2,t);
+            taş_koy(k,b,yeni_t); g.yeni[1]=u8(yeni_t);
+            eğer ht==YARIM { k.geçer=(a+b)/2; }
+        }
+        k.anahtar^=sıra_anahtarı;
     }
-    eğer k.rok!=0 {
+    eğer k.rok!=0 && (satranç960 || (ab&u64(0x9100000000000091))!=u64(0)) {
         yinele(i:=0;i<4;i+=1) {
             eğer (k.rok&(1<<i))!=0 && ((tür(t)==6 && i/2==r) || a==k.rok_kalesi[i] || b==k.rok_kalesi[i]) {
                 k.rok&=~(1<<i); k.anahtar^=rok_anahtarı[i*64+k.rok_kalesi[i]];
@@ -320,18 +353,29 @@ işlev ilerle(k:Konum,h:i64,g:İz) {
         }
     }
     k.sıra=1-r; k.tam+=r;
-    k.anahtar^=sıra_anahtarı;
     eğer ht==YARIM && geçer_yasal(k) { k.anahtar^=geçer_anahtarı[k.geçer%8]; }
+    eğer ht!=0 || k.rok!=g.rok { tt_öngetir(k.anahtar); }
     eğer k.elli==0 || k.rok!=g.rok { k.dönüşsüz=k.iz_sayısı; k.yol=u64(0); }
     k.yol=döndür_sola(k.yol,7)^k.anahtar;
     k.geçmiş[k.iz_sayısı]=k.anahtar; k.iz_sayısı+=1;
-    bellek_kopyala(adres(g.tahta),adres(k.tahta),64); g.dolu=dolu(k);
-    g.şah[0]=u8(k.şah[0]); g.şah[1]=u8(k.şah[1]);
+    g.dolu=dolu(k); g.şah[0]=u8(k.şah[0]); g.şah[1]=u8(k.şah[1]);
     eğer k.ağ_etkin { ağ_tazele(k); }
 }
 işlev geri(k:Konum,g:İz) {
 
-    yinele(i:=g.adet-1;i>=0;i-=1) { taş_geri_koy(k,i64(g.kare[i]),i64(g.taş[i])); }
+    eğer g.adet==2 && g.yeni[0]==u8(0) && g.yeni[1]==g.taş[0] {
+        a:=i64(g.kare[0]); b:=i64(g.kare[1]); t:=i64(g.taş[0]); eb:=i64(g.taş[1]);
+        bb:=bit(b); ab:=bit(a)|bb; rt:=renk(t);
+        k.tahta[a]=u8(t); k.tahta[b]=u8(eb);
+        k.bit_tahtası[t]^=ab; k.renkler[rt]^=ab;
+        eğer eb!=0 {
+            k.bit_tahtası[eb]|=bb; k.renkler[renk(eb)]|=bb;
+            eğer tür(eb)==6 { k.şah[renk(eb)]=b; }
+        }
+        eğer tür(t)==6 { k.şah[rt]=a; }
+    } yoksa {
+        yinele(i:=g.adet-1;i>=0;i-=1) { taş_geri_koy(k,i64(g.kare[i]),i64(g.taş[i])); }
+    }
     k.sıra=1-k.sıra; k.rok=g.rok; k.geçer=g.geçer; k.elli=g.elli; k.tam=g.tam;
     k.anahtar=g.anahtar; k.yol=g.yol; k.dönüşsüz=g.dönüşsüz; k.iz_sayısı-=1;
     eğer k.ağ_etkin { ağ_tazele(k); }
@@ -389,10 +433,14 @@ işlev tek_hamle_yasal(k:Konum,h:i64,tehdit:i64):i64 {
     eğer !tehdit && t!=6 && ht!=GEÇERKEN {
         eğer ((kale_ışını[şah]|fil_ışını[şah])&bit(a))==u64(0) || (aynı_hat[şah*64+a]&bit(b))!=u64(0) { dön 1; }
         düşman:=(1-r)*6;
-        eğer (kale_ışını[şah]&bit(a))!=u64(0) { dön (kale_saldırısı(şah,yeni_d)&(k.bit_tahtası[düşman+4]|k.bit_tahtası[düşman+5])&~bit(alınan))==u64(0); }
-        dön (fil_saldırısı(şah,yeni_d)&(k.bit_tahtası[düşman+3]|k.bit_tahtası[düşman+5])&~bit(alınan))==u64(0);
+        eğer (kale_ışını[şah]&bit(a))!=u64(0) {
+            rq:=(k.bit_tahtası[düşman+4]|k.bit_tahtası[düşman+5])&~bit(alınan);
+            dön (kale_ışını[şah]&rq)==u64(0) || (kale_saldırısı(şah,yeni_d)&rq)==u64(0);
+        }
+        dq:=(k.bit_tahtası[düşman+3]|k.bit_tahtası[düşman+5])&~bit(alınan);
+        dön (fil_ışını[şah]&dq)==u64(0) || (fil_saldırısı(şah,yeni_d)&dq)==u64(0);
     }
-    dön (saldıranlar(k,şah,1-r,yeni_d)&~bit(alınan))==u64(0);
+    dön !saldırıda_hariç(k,şah,1-r,yeni_d,~bit(alınan));
 }
 
 işlev piyon_hedefi_n(l:Hamleler,n:i64,a:i64,b:i64,t:i64):i64 {
@@ -425,17 +473,34 @@ işlev taslak_hamleler(k:Konum,l:Hamleler) {
 
 işlev taslak_alışlar_aralık(k:Konum,l:Hamleler,ilk:i64) {
     n:=ilk; r:=k.sıra; d:=dolu(k); dost:=k.renkler[r]; düşman:=k.renkler[1-r]&~k.bit_tahtası[(1-r)*6+6];
-    taşlar:=dost;
+    pw:=k.bit_tahtası[r*6+1]; hedef_p:=düşman|seç(k.geçer>=0,bit(k.geçer),u64(0));
+    aktif_p:=u64(0);
+    eğer r==0 {
+        aktif_p=(pw&u64(0x00ff000000000000)&((~d)>>u64(8))) |
+                (pw&(((hedef_p&u64(0x7f7f7f7f7f7f7f7f))>>u64(7))|((hedef_p&u64(0xfefefefefefefefe))>>u64(9))));
+    } yoksa {
+        aktif_p=(pw&u64(0x000000000000ff00)&((~d)<<u64(8))) |
+                (pw&(((hedef_p&u64(0x7f7f7f7f7f7f7f7f))<<u64(9))|((hedef_p&u64(0xfefefefefefefefe))<<u64(7))));
+    }
+    taşlar:=(dost&~pw)|aktif_p;
+    eğer (şah_alanı[k.şah[r]]&düşman)==u64(0) { taşlar&=~bit(k.şah[r]); }
     taşlar!=u64(0) iken {
         a:=ilk_bit(i64(taşlar)); taşlar&=taşlar-u64(1); t:=i64(k.tahta[a])-r*6;
         eğer t==1 {
             adım:=seç(r==0,8,-8); b:=a+adım;
-            eğer b>=0 && b<64 && (b<8 || b>=56) && k.tahta[b]==u8(0) { n=piyon_hedefi_n(l,n,a,b,0); }
+            eğer (b<8 || b>=56) && k.tahta[b]==u8(0) { n=piyon_hedefi_n(l,n,a,b,0); }
             av:=piyon_alanı[r*64+a]&düşman;
             av!=u64(0) iken { b=ilk_bit(i64(av)); av&=av-u64(1); n=piyon_hedefi_n(l,n,a,b,0); }
             eğer k.geçer>=0 && (piyon_alanı[r*64+a]&bit(k.geçer))!=u64(0) { l.hamle[n]=hamle_yapısı(a,k.geçer,GEÇERKEN); n+=1; }
         } yoksa {
-            alan:=saldırı(t,a,d,r)&düşman;
+            alan:=u64(0);
+            eğer t==2 { alan=at_alanı[a]&düşman; }
+            yoksa eğer t==3 { eğer (fil_ışını[a]&düşman)!=u64(0) { alan=fil_saldırısı(a,d)&düşman; } }
+            yoksa eğer t==4 { eğer (kale_ışını[a]&düşman)!=u64(0) { alan=kale_saldırısı(a,d)&düşman; } }
+            yoksa eğer t==5 {
+                eğer (fil_ışını[a]&düşman)!=u64(0) { alan=fil_saldırısı(a,d)&düşman; }
+                eğer (kale_ışını[a]&düşman)!=u64(0) { alan|=kale_saldırısı(a,d)&düşman; }
+            } yoksa { alan=şah_alanı[a]&düşman; }
             alan!=u64(0) iken { b:=ilk_bit(i64(alan)); alan&=alan-u64(1); l.hamle[n]=hamle_yapısı(a,b,0); n+=1; }
         }
     }
@@ -444,17 +509,74 @@ işlev taslak_alışlar_aralık(k:Konum,l:Hamleler,ilk:i64) {
 işlev taslak_alışlar(k:Konum,l:Hamleler) { taslak_alışlar_aralık(k,l,0); }
 işlev taslak_sessizler_aralık(k:Konum,l:Hamleler,ilk:i64) {
     n:=ilk; r:=k.sıra; d:=dolu(k); dost:=k.renkler[r]; boş:=~d;
-    taşlar:=dost;
+    pw:=k.bit_tahtası[r*6+1];
+    aktif_p:=seç(r==0,pw&u64(0x0000ffffffffff00)&(boş>>u64(8)),pw&u64(0x00ffffffffff0000)&(boş<<u64(8)));
+    taşlar:=(dost&~pw)|aktif_p;
+    eğer (şah_alanı[k.şah[r]]&boş)==u64(0) { taşlar&=~bit(k.şah[r]); }
     taşlar!=u64(0) iken {
         a:=ilk_bit(i64(taşlar)); taşlar&=taşlar-u64(1); t:=i64(k.tahta[a])-r*6;
         eğer t==1 {
             adım:=seç(r==0,8,-8); b:=a+adım;
-            eğer b>=0 && b<64 && k.tahta[b]==u8(0) {
-                eğer b>=8 && b<56 { l.hamle[n]=hamle_yapısı(a,b,0); n+=1; }
-                eğer a/8==seç(r==0,1,6) && k.tahta[a+2*adım]==u8(0) { l.hamle[n]=hamle_yapısı(a,a+2*adım,YARIM); n+=1; }
-            }
+            l.hamle[n]=hamle_yapısı(a,b,0); n+=1;
+            eğer a/8==seç(r==0,1,6) && k.tahta[a+2*adım]==u8(0) { l.hamle[n]=hamle_yapısı(a,a+2*adım,YARIM); n+=1; }
         } yoksa {
-            alan:=saldırı(t,a,d,r)&boş;
+            alan:=u64(0);
+            eğer t==2 { alan=at_alanı[a]&boş; }
+            yoksa eğer t==3 { eğer (çapraz_komşu[a]&boş)!=u64(0) { alan=fil_saldırısı(a,d)&boş; } }
+            yoksa eğer t==4 { eğer (düz_komşu[a]&boş)!=u64(0) { alan=kale_saldırısı(a,d)&boş; } }
+            yoksa eğer t==5 {
+                eğer (çapraz_komşu[a]&boş)!=u64(0) { alan=fil_saldırısı(a,d)&boş; }
+                eğer (düz_komşu[a]&boş)!=u64(0) { alan|=kale_saldırısı(a,d)&boş; }
+            } yoksa { alan=şah_alanı[a]&boş; }
+            alan!=u64(0) iken { b:=ilk_bit(i64(alan)); alan&=alan-u64(1); l.hamle[n]=hamle_yapısı(a,b,0); n+=1; }
+        }
+    }
+    yinele(i:=r*2;i<r*2+2;i+=1) { eğer rok_yasal(k,i) { l.hamle[n]=hamle_yapısı(k.şah[r],k.rok_kalesi[i],ROK); n+=1; } }
+    l.adet=n;
+}
+
+işlev taslak_alışlar_aralık_att(k:Konum,l:Hamleler,ilk:i64,att:adres) {
+    n:=ilk; r:=k.sıra; d:=dolu(k); dost:=k.renkler[r]; düşman:=k.renkler[1-r]&~k.bit_tahtası[(1-r)*6+6];
+    pw:=k.bit_tahtası[r*6+1]; hedef_p:=düşman|seç(k.geçer>=0,bit(k.geçer),u64(0));
+    aktif_p:=u64(0);
+    eğer r==0 {
+        aktif_p=(pw&u64(0x00ff000000000000)&((~d)>>u64(8))) |
+                (pw&(((hedef_p&u64(0x7f7f7f7f7f7f7f7f))>>u64(7))|((hedef_p&u64(0xfefefefefefefefe))>>u64(9))));
+    } yoksa {
+        aktif_p=(pw&u64(0x000000000000ff00)&((~d)<<u64(8))) |
+                (pw&(((hedef_p&u64(0x7f7f7f7f7f7f7f7f))<<u64(9))|((hedef_p&u64(0xfefefefefefefefe))<<u64(7))));
+    }
+    taşlar:=(dost&~pw)|aktif_p;
+    eğer (şah_alanı[k.şah[r]]&düşman)==u64(0) { taşlar&=~bit(k.şah[r]); }
+    taşlar!=u64(0) iken {
+        a:=ilk_bit(i64(taşlar)); taşlar&=taşlar-u64(1);
+        eğer (pw&bit(a))!=u64(0) {
+            adım:=seç(r==0,8,-8); b:=a+adım;
+            eğer (b<8 || b>=56) && k.tahta[b]==u8(0) { n=piyon_hedefi_n(l,n,a,b,0); }
+            pa:=u64_oku(att,a); av:=pa&düşman;
+            av!=u64(0) iken { b=ilk_bit(i64(av)); av&=av-u64(1); n=piyon_hedefi_n(l,n,a,b,0); }
+            eğer k.geçer>=0 && (pa&bit(k.geçer))!=u64(0) { l.hamle[n]=hamle_yapısı(a,k.geçer,GEÇERKEN); n+=1; }
+        } yoksa {
+            alan:=u64_oku(att,a)&düşman;
+            alan!=u64(0) iken { b:=ilk_bit(i64(alan)); alan&=alan-u64(1); l.hamle[n]=hamle_yapısı(a,b,0); n+=1; }
+        }
+    }
+    l.adet=n;
+}
+işlev taslak_sessizler_aralık_att(k:Konum,l:Hamleler,ilk:i64,att:adres) {
+    n:=ilk; r:=k.sıra; d:=dolu(k); dost:=k.renkler[r]; boş:=~d;
+    pw:=k.bit_tahtası[r*6+1];
+    aktif_p:=seç(r==0,pw&u64(0x0000ffffffffff00)&(boş>>u64(8)),pw&u64(0x00ffffffffff0000)&(boş<<u64(8)));
+    taşlar:=(dost&~pw)|aktif_p;
+    eğer (şah_alanı[k.şah[r]]&boş)==u64(0) { taşlar&=~bit(k.şah[r]); }
+    taşlar!=u64(0) iken {
+        a:=ilk_bit(i64(taşlar)); taşlar&=taşlar-u64(1);
+        eğer (pw&bit(a))!=u64(0) {
+            adım:=seç(r==0,8,-8); b:=a+adım;
+            l.hamle[n]=hamle_yapısı(a,b,0); n+=1;
+            eğer a/8==seç(r==0,1,6) && k.tahta[a+2*adım]==u8(0) { l.hamle[n]=hamle_yapısı(a,a+2*adım,YARIM); n+=1; }
+        } yoksa {
+            alan:=u64_oku(att,a)&boş;
             alan!=u64(0) iken { b:=ilk_bit(i64(alan)); alan&=alan-u64(1); l.hamle[n]=hamle_yapısı(a,b,0); n+=1; }
         }
     }
@@ -473,30 +595,43 @@ işlev şahsız_çivililer(k:Konum):u64 {
     dön çivililer;
 }
 
-işlev yasallaştır_şahsız_aralık(k:Konum,l:Hamleler,ilk:i64,atla:i64,çivililer:u64) {
-    n:=ilk; r:=k.sıra; şah:=k.şah[r]; d:=dolu(k); l.tehdit=0;
+işlev yasallaştır_şahsız_aralık(k:Konum,l:Hamleler,ilk:i64,atla:i64,çivililer:u64,tm_var:i64,tm:u64) {
+    l.tehdit=0;
+    eğer l.adet<=ilk { dön 0; }
+    n:=ilk; r:=k.sıra; şah:=k.şah[r];
     eğer çivililer==u64(0) && k.geçer<0 && atla==0 {
+        eğer tm_var {
+            eğer (şah_alanı[şah]&~k.renkler[r]&tm)==u64(0) { dön 0; }
+            yinele(i:=ilk;i<l.adet;i+=1) {
+                h:=i64(l.hamle[i]);
+                eğer kaynak(h)==şah && hamle_türü(h)!=ROK && (tm&bit(hedef(h)))!=u64(0) { sürdür; }
+                l.hamle[n]=h; n+=1;
+            }
+            l.adet=n; dön 0;
+        }
+        d:=dolu(k);
         yinele(i:=ilk;i<l.adet;i+=1) {
             h:=i64(l.hamle[i]); uygun:=1;
             eğer kaynak(h)==şah && hamle_türü(h)!=ROK {
                 b:=hedef(h); yeni_d:=(d&~bit(şah))|bit(b);
-                uygun=(saldıranlar(k,b,1-r,yeni_d)&~bit(b))==u64(0);
+                uygun=!saldırıda_hariç(k,b,1-r,yeni_d,~bit(b));
             }
             eğer uygun { l.hamle[n]=h; n+=1; }
         }
         l.adet=n; dön 0;
     }
+    d:=dolu(k);
     yinele(i:=ilk;i<l.adet;i+=1) {
         h:=i64(l.hamle[i]);
         eğer h==atla { sürdür; }
         a:=kaynak(h); b:=hedef(h); ht:=hamle_türü(h); uygun:=1;
         eğer ht==ROK { uygun=1; }
         yoksa eğer a==şah {
-            yeni_d:=(d&~bit(a))|bit(b);
-            uygun=(saldıranlar(k,b,1-r,yeni_d)&~bit(b))==u64(0);
+            eğer tm_var { uygun=(tm&bit(b))==u64(0); }
+            yoksa { yeni_d:=(d&~bit(a))|bit(b); uygun=!saldırıda_hariç(k,b,1-r,yeni_d,~bit(b)); }
         } yoksa eğer ht==GEÇERKEN {
             alınan:=b+seç(r==0,-8,8); yeni_d:=(d&~(bit(a)|bit(alınan)))|bit(b);
-            uygun=(saldıranlar(k,şah,1-r,yeni_d)&~bit(alınan))==u64(0);
+            uygun=!saldırıda_hariç(k,şah,1-r,yeni_d,~bit(alınan));
         } yoksa eğer (çivililer&bit(a))!=u64(0) {
             uygun=(aynı_hat[şah*64+a]&bit(b))!=u64(0);
         }
@@ -526,7 +661,7 @@ işlev yasallaştır(k:Konum,l:Hamleler) {
             h:=i64(l.hamle[i]); uygun:=1;
             eğer kaynak(h)==şah && hamle_türü(h)!=ROK {
                 b:=hedef(h); yeni_d:=(d&~bit(şah))|bit(b);
-                uygun=(saldıranlar(k,b,1-r,yeni_d)&~bit(b))==u64(0);
+                uygun=!saldırıda_hariç(k,b,1-r,yeni_d,~bit(b));
             }
             eğer uygun { l.hamle[n]=h; n+=1; }
         }
@@ -537,11 +672,11 @@ işlev yasallaştır(k:Konum,l:Hamleler) {
         eğer ht==ROK { uygun=1; }
         yoksa eğer a==şah {
             yeni_d:=(d&~bit(a))|bit(b);
-            uygun=(saldıranlar(k,b,1-r,yeni_d)&~bit(b))==u64(0);
+            uygun=!saldırıda_hariç(k,b,1-r,yeni_d,~bit(b));
         } yoksa eğer ht==GEÇERKEN {
 
             alınan:=b+seç(r==0,-8,8); yeni_d:=(d&~(bit(a)|bit(alınan)))|bit(b);
-            uygun=(saldıranlar(k,şah,1-r,yeni_d)&~bit(alınan))==u64(0);
+            uygun=!saldırıda_hariç(k,şah,1-r,yeni_d,~bit(alınan));
         } yoksa {
             uygun=!çift && (kaçış&bit(b))!=u64(0) &&
                 ((çivililer&bit(a))==u64(0) || (aynı_hat[şah*64+a]&bit(b))!=u64(0));
@@ -554,9 +689,22 @@ işlev yasallaştır(k:Konum,l:Hamleler) {
 işlev şahsız_yasal_var(k:Konum):i64 {
     r:=k.sıra; şah:=k.şah[r]; d:=dolu(k); dost:=k.renkler[r]; düşman:=(1-r)*6;
 
-    serbest_piyon:=k.bit_tahtası[r*6+1]&~(kale_ışını[şah]|fil_ışını[şah]);
-    sürüş:=seç(r==0,serbest_piyon<<u64(8),serbest_piyon>>u64(8));
-    eğer (sürüş&~d)!=u64(0) { dön 1; }
+    serbest:=~(kale_ışını[şah]|fil_ışını[şah]);
+    boş:=~d; avlar:=k.renkler[1-r]&~k.bit_tahtası[düşman+6]; hedef_m:=~dost&~k.bit_tahtası[düşman+6];
+    sp:=k.bit_tahtası[r*6+1]&serbest;
+    sürüş:=seç(r==0,sp<<u64(8),sp>>u64(8));
+    eğer (sürüş&boş)!=u64(0) { dön 1; }
+    eğer sp!=u64(0) {
+        pa:=seç(r==0,((sp<<u64(7))&u64(0x7f7f7f7f7f7f7f7f))|((sp<<u64(9))&u64(0xfefefefefefefefe)),
+                     ((sp>>u64(9))&u64(0x7f7f7f7f7f7f7f7f))|((sp>>u64(7))&u64(0xfefefefefefefefe)));
+        eğer (pa&avlar)!=u64(0) { dön 1; }
+    }
+    sn:=k.bit_tahtası[r*6+2]&serbest;
+    sn!=u64(0) iken { eğer (at_alanı[ilk_bit(i64(sn))]&hedef_m)!=u64(0) { dön 1; } sn&=sn-u64(1); }
+    sb:=(k.bit_tahtası[r*6+3]|k.bit_tahtası[r*6+5])&serbest;
+    sb!=u64(0) iken { eğer (çapraz_komşu[ilk_bit(i64(sb))]&hedef_m)!=u64(0) { dön 1; } sb&=sb-u64(1); }
+    sr:=(k.bit_tahtası[r*6+4]|k.bit_tahtası[r*6+5])&serbest;
+    sr!=u64(0) iken { eğer (düz_komşu[ilk_bit(i64(sr))]&hedef_m)!=u64(0) { dön 1; } sr&=sr-u64(1); }
     çivililer:u64:=0;
     ışıncılar:=(kale_ışını[şah]&(k.bit_tahtası[düşman+4]|k.bit_tahtası[düşman+5])) |
         (fil_ışını[şah]&(k.bit_tahtası[düşman+3]|k.bit_tahtası[düşman+5]));
@@ -564,7 +712,7 @@ işlev şahsız_yasal_var(k:Konum):i64 {
         s:=ilk_bit(i64(ışıncılar)); ışıncılar&=ışıncılar-u64(1); arada:=aradaki_kareler[şah*64+s]&d;
         eğer (arada&(arada-u64(1)))==u64(0) { çivililer|=arada&dost; }
     }
-    taşlar:=dost; avlar:=k.renkler[1-r]&~k.bit_tahtası[düşman+6];
+    taşlar:=dost;
     taşlar!=u64(0) iken {
         a:=ilk_bit(i64(taşlar)); taşlar&=taşlar-u64(1); t:=i64(k.tahta[a])-r*6;
         hat:=seç((çivililer&bit(a))!=u64(0),aynı_hat[şah*64+a],~u64(0));
@@ -576,12 +724,12 @@ işlev şahsız_yasal_var(k:Konum):i64 {
             }
             eğer (piyon_alanı[r*64+a]&avlar&hat)!=u64(0) { dön 1; }
         } yoksa {
-            alan:=saldırı(t,a,d,r)&~dost&~k.bit_tahtası[düşman+6]&hat;
+            alan:=saldırı(t,a,d,r)&hedef_m&hat;
             eğer t!=6 { eğer alan!=u64(0) { dön 1; } }
             yoksa {
                 alan!=u64(0) iken {
                     b:=ilk_bit(i64(alan)); alan&=alan-u64(1); yeni_d:=(d&~bit(a))|bit(b);
-                    eğer (saldıranlar(k,b,1-r,yeni_d)&~bit(b))==u64(0) { dön 1; }
+                    eğer !saldırıda_hariç(k,b,1-r,yeni_d,~bit(b)) { dön 1; }
                 }
             }
         }
@@ -702,7 +850,7 @@ işlev ağ_parmakizi(p:adres,n:i64):u64 {
 
 sabit GÖMÜLÜ_AĞ=1;
 
-sabit GÖMÜLÜ_BAYT=37359392;
+sabit GÖMÜLÜ_BAYT=175727744;
 
 sabit DURUM_BOYU=12288;
 tablo gömülü_ağ:u8[GÖMÜLÜ_AĞ*GÖMÜLÜ_BAYT+64];
@@ -769,8 +917,8 @@ işlev arama_ağ_değeri(k:Konum,d:adres):i64 {
 
     dön enaz(24000,ençok(-24000,ağ_değeri(k,d)*ARAMA_KN_ÖLÇEĞİ/400));
 }
-işlev ağ_güncelle(dst:adres,src:adres,g:İz) {
-    s8_güncelle(dst,src,g);
+işlev ağ_güncelle(dst:adres,src:adres,g:İz,tahta:adres) {
+    s8_güncelle(dst,src,g,tahta);
 }
 
 genel s8_A:i64=768; genel s8_AB:i64=1536; genel s8_H:i64=384; genel s8_BK:i64=1600; genel s8_PQ:i64=384; genel s8_L1:i64=32; genel s8_TRO:i64=3200;
@@ -781,11 +929,84 @@ genel s8_direkt:i64=0; genel s8_asılı:i64=0; genel s8_HB:i64=0; genel s8_geril
 genel s8_klasik:i64=0; genel s8_HB3:i64=0; genel s8_klasik2:i64=0; genel s8_HB4:i64=0; genel s8_rakip_yalnız:i64=0; genel s8_rel_hızlı:i64=0;
 genel s8_PSQ:i64=12288; genel s8_S:i64=0; genel s8_AX:i64=768;
 genel s8_çapa:i64=0;
+genel s8_uzman:i64=1; genel s8_uzman_yön:i64=0; genel s8_yığın:i64=8; genel s8_ft_bayt:i64=2;
+genel s8_psqt_sade:i64=0; genel s8_piyon_yapı:i64=0; genel s8_HB5:i64=0; genel s8_ctx:i64=392;
 genel s8_rel_süz:i64=0;
 genel s8_rel_bayt:i64=2;
 genel s8_W2:i64=0; genel s8_B2:i64=0; genel s8_WO:i64=0; genel s8_BO:i64=0; genel s8_WE:i64=0; genel s8_BE:i64=0;
 
-genel s8_karma_ptr:u64[4160];
+işlev s8_uzman_puan(q:i64,r:i64,m:i64):i64 {
+    eğer q>0 { dön seç(r>0 || m>=2,5,4); }
+    eğer r>=2 { dön 3; }
+    eğer (r==1 && m>0) || (r==0 && m>=2) { dön 2; }
+    eğer r==1 { dön 1; }
+    dön 0;
+}
+işlev s8_uzman_bb(bb:adres,p:i64):i64 {
+    eğer s8_uzman<=1 { dön 0; }
+    o:=(1-p)*6;
+    q:=bit_say(i64(u64_oku(bb,o+5)));
+    r:=bit_say(i64(u64_oku(bb,o+4)));
+    m:=bit_say(i64(u64_oku(bb,o+2)|u64_oku(bb,o+3)));
+    dön s8_uzman_puan(q,r,m);
+}
+işlev s8_uzman_tahta(tahta:adres,dolu:u64,p:i64):i64 {
+    eğer s8_uzman<=1 { dön 0; }
+    opp:=1-p; q:=0; r:=0; m:=0; bb:=dolu;
+    bb!=u64(0) iken {
+        sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+        t:=i64(bayt_oku(tahta,sq));
+        eğer renk(t)!=opp { sürdür; }
+        k:=tür(t);
+        eğer k==5 { q+=1; } yoksa eğer k==4 { r+=1; } yoksa eğer k==2 || k==3 { m+=1; }
+    }
+    dön s8_uzman_puan(q,r,m);
+}
+işlev s8_bağlam_tam(şah:i64,p:i64,uzman:i64):i64 {
+    s:=şah^(p*56); a:=seç((s&7)>=4,7,0); s=s^a;
+    kb:=seç(s8_PSQ==12288,2*(s>>3)+((s&7)>>1),(s>>3)*4+(s&7));
+    kbs:=seç(s8_PSQ==12288,16,32);
+    dön (uzman*kbs+kb)*8+a;
+}
+işlev s8_psqt_kimlik(t:i64,s:i64,p:i64):i64 {
+    dön ((renk(t)^p)*6+tür(t)-1)*64+(s^(p*56));
+}
+
+işlev s8_piyon_bayrakları(wp:u64,bp:u64,occ:u64,out_w:adres,out_b:adres) {
+    fa:=u64(0x0101010101010101); fh:=u64(0x8080808080808080);
+
+    s_bp:=bp>>u64(8); s_bp|=s_bp>>u64(8); s_bp|=s_bp>>u64(16); s_bp|=s_bp>>u64(32);
+    w_pass:=wp&~(s_bp|((s_bp&~fa)>>u64(1))|((s_bp&~fh)<<u64(1)));
+    w_blk:=occ>>u64(8);
+    wn:=wp; wn|=wn<<u64(8); wn|=wn<<u64(16); wn|=wn<<u64(32);
+    ws:=wp; ws|=ws>>u64(8); ws|=ws>>u64(16); ws|=ws>>u64(32);
+    wf:=wn|ws; w_adj:=((wf&~fa)>>u64(1))|((wf&~fh)<<u64(1));
+    w_dbl:=wp>>u64(8); w_dbl|=w_dbl>>u64(8); w_dbl|=w_dbl>>u64(16); w_dbl|=w_dbl>>u64(32);
+    wp8:=wp<<u64(8);
+    u64_yaz(out_w,0,w_pass&~w_blk);
+    u64_yaz(out_w,1,w_pass&w_blk);
+    u64_yaz(out_w,2,wp&~w_adj);
+    u64_yaz(out_w,3,wp&w_dbl);
+    u64_yaz(out_w,4,wp&(((wp&~fa)>>u64(1))|((wp&~fh)<<u64(1))));
+    u64_yaz(out_w,5,wp&(((wp8&~fa)>>u64(1))|((wp8&~fh)<<u64(1))));
+
+    n_wp:=wp<<u64(8); n_wp|=n_wp<<u64(8); n_wp|=n_wp<<u64(16); n_wp|=n_wp<<u64(32);
+    b_pass:=bp&~(n_wp|((n_wp&~fa)>>u64(1))|((n_wp&~fh)<<u64(1)));
+    b_blk:=occ<<u64(8);
+    bn:=bp; bn|=bn<<u64(8); bn|=bn<<u64(16); bn|=bn<<u64(32);
+    bs:=bp; bs|=bs>>u64(8); bs|=bs>>u64(16); bs|=bs>>u64(32);
+    bf:=bn|bs; b_adj:=((bf&~fa)>>u64(1))|((bf&~fh)<<u64(1));
+    b_dbl:=bp<<u64(8); b_dbl|=b_dbl<<u64(8); b_dbl|=b_dbl<<u64(16); b_dbl|=b_dbl<<u64(32);
+    bp8:=bp>>u64(8);
+    u64_yaz(out_b,0,b_pass&~b_blk);
+    u64_yaz(out_b,1,b_pass&b_blk);
+    u64_yaz(out_b,2,bp&~b_adj);
+    u64_yaz(out_b,3,bp&b_dbl);
+    u64_yaz(out_b,4,bp&(((bp&~fa)>>u64(1))|((bp&~fh)<<u64(1))));
+    u64_yaz(out_b,5,bp&(((bp8&~fa)>>u64(1))|((bp8&~fh)<<u64(1))));
+}
+
+genel s8_karma_ptr:u64[8192];
 işlev s8_karma_paketle(tab:adres,w8:adres,w16:adres,n:i64) {
     yinele(g:=0;g<n/4;g+=1) {
         p:=adres_ekle(w8,g*128); güvenli:=1;
@@ -805,7 +1026,7 @@ işlev s8_karma_paketle(tab:adres,w8:adres,w16:adres,n:i64) {
         }
     }
 }
-genel s8_çift_etkin:i64=0; genel s8_w1ç:i16[532480]; genel s8_w2ç:i16[8192];
+genel s8_çift_etkin:i64=0; genel s8_w1ç:i16[1048576]; genel s8_w2ç:i16[32768];
 işlev s8_çift_paketle(dst:adres,src:adres,n:i64,m:i64) {
     yinele(i:=0;i<n;i+=1) { yinele(o:=0;o<m;o+=1) {
         i16_yaz(dst,((i/4*2+i%4/2)*m+o)*2+i%2,i16(i8_oku(src,o*n+i)));
@@ -815,11 +1036,11 @@ genel s8_w1p:i8[2129920]; genel s8_w2p:i8[131072]; genel s8_b1p:i32[1024]; genel
 
 genel s8_w1s:i8[2129920]; genel s8_seyrek:i64=0;
 
-genel s8_toplu_etkin:i64=0; genel s8_indis_tablo:u16[2048]; genel s8_w1g:i8[2129920]; genel s8_grup_etkin:i64=0; genel s8_hızlı_etkin:i64=0;
+genel s8_toplu_etkin:i64=0; genel s8_indis_tablo:u16[2048]; genel s8_w1g:i8[2129920]; genel s8_grup_etkin:i64=0; genel s8_hızlı_etkin:i64=0; genel s8_tek_hat:i64=0; genel s8_netv4_hızlı:i64=0; genel s8_netv4_değer:i64=0; genel s8_netv5_hızlı:i64=0; genel s8_netv5_değer:i64=0; genel s8_att_etkin:i64=0;
 genel s8_L2:i64=16;
 
 genel s8_geniş:i64=0; genel s8_geniş_hızlı:i64=0; genel s8_geniş_ön:i64=4096;
-genel tr_taban:i32[768]; genel tr_sıra:u8[49152]; genel tr_çift:i64=0; genel tr_hazır:i64=0;
+genel tr_taban:i32[768]; genel tr_sıra:u8[28672]; genel tr_çift:i64=0; genel tr_hazır:i64=0;
 işlev tr_hedef_mi(sınıf:i64,o:i64,t:i64):i64 {
     c:=sınıf/6; k:=sınıf%6; df:=t%8-o%8; dr:=t/8-o/8;
     eğer t==o { dön 0; }
@@ -837,7 +1058,8 @@ işlev tr_kur() {
     yinele(sınıf:=0;sınıf<12;sınıf+=1) { yinele(o:=0;o<64;o+=1) {
         tr_taban[sınıf*64+o]=i32(n); say:=0;
         yinele(t:=0;t<64;t+=1) {
-            eğer tr_hedef_mi(sınıf,o,t) { tr_sıra[(sınıf*64+o)*64+t]=u8(say); say+=1; } yoksa { tr_sıra[(sınıf*64+o)*64+t]=u8(255); }
+            eğer tr_hedef_mi(sınıf,o,t) { eğer sınıf<7 { tr_sıra[(sınıf*64+o)*64+t]=u8(say); } say+=1; }
+            yoksa eğer sınıf<7 { tr_sıra[(sınıf*64+o)*64+t]=u8(255); }
         }
         n+=say;
     } }
@@ -889,17 +1111,18 @@ işlev tr_d_saldıran(a0:adres,a1:adres,bayrak:i64,çevler:i64,tahta:adres,s:i64
     eğer (s8_rel_süz&2)!=0 && k==1 { h&=~(dolu&tr_piyonlar(tahta,r)); }
     eğer s8_rakip_yalnız { h&=~tr_renk_kareleri(tahta,h,r); }
     eğer !s8_rel_hızlı {
+        r0:=seç(s0>=448,s0-384,s0)*64; r1:=seç(s1>=448,s1-384,s1)*64;
         h!=u64(0) iken {
             q:=ilk_bit(i64(h)); h&=h-u64(1);
             tt:=i64(bayt_oku(tahta,q)); rt:=renk(tt); kt:=tür(tt);
-            eğer e0 { id:=(i64(tr_taban[s0])+i64(tr_sıra[s0*64+(q^ç0)]))*12+rt*6+kt-1; eğer ekle { s8_rel_satır(a0,id); } yoksa { s8_rel_çıkar(a0,id); } }
-            eğer e1 { id:=(i64(tr_taban[s1])+i64(tr_sıra[s1*64+(q^ç1)]))*12+(rt^1)*6+kt-1; eğer ekle { s8_rel_satır(a1,id); } yoksa { s8_rel_çıkar(a1,id); } }
+            eğer e0 { id:=(i64(tr_taban[s0])+i64(tr_sıra[r0+(q^ç0)]))*12+rt*6+kt-1; eğer ekle { s8_rel_satır(a0,id); } yoksa { s8_rel_çıkar(a0,id); } }
+            eğer e1 { id:=(i64(tr_taban[s1])+i64(tr_sıra[r1+(q^ç1)]))*12+(rt^1)*6+kt-1; eğer ekle { s8_rel_satır(a1,id); } yoksa { s8_rel_çıkar(a1,id); } }
         }
         dön 0;
     }
 
     RK:=s8_RK; taban:=adres_ekle(ağ,s8_REL); adım:=RK*s8_rel_bayt; i8:=s8_rel_bayt==1;
-    t0:=i64(tr_taban[s0])*12; t1:=i64(tr_taban[s1])*12; r0:=s0*64; r1:=s1*64;
+    t0:=i64(tr_taban[s0])*12; t1:=i64(tr_taban[s1])*12; r0:=seç(s0>=448,s0-384,s0)*64; r1:=seç(s1>=448,s1-384,s1)*64;
     h!=u64(0) iken {
         q:=ilk_bit(i64(h)); h&=h-u64(1);
         tt:=i64(bayt_oku(tahta,q)); kc:=seç(tt>6,tt-7,tt+5);
@@ -934,68 +1157,77 @@ işlev tr_da_bakış(d:adres,tahta:adres,dolu:u64,p:i64,çev:i64,A:adres) {
         tr_d_saldıran(d,d,seç(p==0,5,6),çev|(çev<<8),tahta,s,u64_oku(A,s),dolu);
     }
 }
-işlev s8_satır(d:adres,f:i64,işaret:i64) {
-    w:=adres_ekle(ağ,f*s8_AB);
-    eğer işaret==1 { vektör_topla_i16(d,d,w,s8_A); } yoksa { vektör_çıkar_i16(d,d,w,s8_A); }
-
-    e:=adres_ekle(d,s8_AB);
-    eğer işaret==1 { vektör_topla_i16_i32(e,e,adres_ekle(ağ,s8_PSQT+f*16),8); }
-    yoksa { vektör_topla_i32(e,e,adres_ekle(s8_psqt_eksi,f*32),8); }
+işlev s8_satır_psqt(d:adres,pf:i64,işaret:i64) {
+    e:=adres_ekle(d,s8_AB); y:=s8_yığın;
+    eğer işaret==1 { vektör_topla_i16_i32(e,e,adres_ekle(ağ,s8_PSQT+pf*y*2),y); }
+    yoksa { vektör_topla_i32(e,e,adres_ekle(s8_psqt_eksi,pf*y*4),y); }
 }
+işlev s8_satır_tam(d:adres,f:i64,pf:i64,işaret:i64) {
+    eğer s8_ft_bayt==1 {
+        w:=adres_ekle(ağ,f*s8_A);
+        eğer işaret==1 { vektör_topla_i8_i16(d,d,w,s8_A); } yoksa { vektör_çıkar_i8_i16(d,d,w,s8_A); }
+    } yoksa {
+        w:=adres_ekle(ağ,f*s8_AB);
+        eğer işaret==1 { vektör_topla_i16(d,d,w,s8_A); } yoksa { vektör_çıkar_i16(d,d,w,s8_A); }
+    }
+    s8_satır_psqt(d,seç(s8_psqt_sade!=0,pf,f),işaret);
+}
+işlev s8_satır(d:adres,f:i64,işaret:i64) { s8_satır_tam(d,f,f,işaret); }
 işlev s8_bakış_kur(d:adres,tahta:adres,dolu:u64,p:i64,c:i64,A:adres) {
     bellek_sıfırla(d,s8_BK); bellek_kopyala(d,adres_ekle(ağ,s8_BIAS),s8_AB);
-    i32_yaz(d,s8_PQ+8,i32(c));
-    yinele(s:=0;s<64;s+=1) { t:=bayt_oku(tahta,s); eğer t!=0 { s8_satır(d,kn_kimlik(t,s,p,c),1); } }
+    i32_yaz(d,s8_ctx,i32(c));
+    yinele(s:=0;s<64;s+=1) { t:=bayt_oku(tahta,s); eğer t!=0 { s8_satır_tam(d,kn_kimlik(t,s,p,c),s8_psqt_kimlik(t,s,p),1); } }
     eğer s8_direkt && tr_da { tr_da_bakış(d,tahta,dolu,p,(p*56)^(c&7),A); }
 }
 işlev s8_tazele(k:Konum) {
     k.ağ_etkin=1; A:=adres_ekle(adres(k.öz),s8_TRO);
     eğer s8_direkt && tr_da { tr_da_saldırılar(adres(k.tahta),dolu(k),A); }
     yinele(p:=0;p<2;p+=1) {
-        s8_bakış_kur(adres_ekle(adres(k.öz),p*s8_BK),adres(k.tahta),dolu(k),p,s8_bağlam(k.şah[p],p),A);
+        c:=s8_bağlam_tam(k.şah[p],p,s8_uzman_bb(adres(k.bit_tahtası),p));
+        s8_bakış_kur(adres_ekle(adres(k.öz),p*s8_BK),adres(k.tahta),dolu(k),p,c,A);
     }
 }
-işlev s8_güncelle(dst:adres,src:adres,g:İz) {
+işlev s8_güncelle(dst:adres,src:adres,g:İz,tahta:adres) {
 
     eğer g.adet==0 { bellek_kopyala(dst,src,s8_TRO+seç(s8_direkt!=0,512,0)); dön 0; }
     eğer s8_direkt && tr_da {
-        eğer s8_toplu_etkin { s8_güncelle_toplu(dst,src,g,0,0); }
-        yoksa { s8_güncelle_da(dst,src,g); } dön 0;
+        eğer s8_toplu_etkin && s8_ft_bayt==2 && s8_uzman<=1 && s8_psqt_sade==0 { s8_güncelle_toplu(dst,src,g,0,tahta,0); }
+        yoksa { s8_güncelle_da(dst,src,g,tahta); } dön 0;
     }
     yinele(p:=0;p<2;p+=1) {
         a:=adres_ekle(dst,p*s8_BK); b:=adres_ekle(src,p*s8_BK);
-        c:=s8_bağlam(i64(g.şah[p]),p);
-        eğer c!=i64(i32_oku(b,s8_PQ+8)) { s8_bakış_kur(a,adres(g.tahta),g.dolu,p,c,0); sürdür; }
+        c:=s8_bağlam_tam(i64(g.şah[p]),p,s8_uzman_tahta(tahta,g.dolu,p));
+        eğer c!=i64(i32_oku(b,s8_ctx)) { s8_bakış_kur(a,tahta,g.dolu,p,c,0); sürdür; }
         başla:=s8_psq_hızlı(a,b,g,p,c);
         yinele(i:=başla;i<g.adet;i+=1) {
             s:=i64(g.kare[i]); önce:=i64(g.taş[i]); sonra:=i64(g.yeni[i]);
             eğer önce==sonra { sürdür; }
-            eğer önce!=0 { s8_satır(a,kn_kimlik(önce,s,p,c),-1); }
-            eğer sonra!=0 { s8_satır(a,kn_kimlik(sonra,s,p,c),1); }
+            eğer önce!=0 { s8_satır_tam(a,kn_kimlik(önce,s,p,c),s8_psqt_kimlik(önce,s,p),-1); }
+            eğer sonra!=0 { s8_satır_tam(a,kn_kimlik(sonra,s,p,c),s8_psqt_kimlik(sonra,s,p),1); }
         }
     }
 }
 
-işlev s8_güncelle_da(dst:adres,src:adres,g:İz) {
+işlev s8_güncelle_da(dst:adres,src:adres,g:İz,tahta:adres) {
     Aes:=adres_ekle(src,s8_TRO); Ay:=adres_ekle(dst,s8_TRO);
     bellek_kopyala(Ay,Aes,512);
 
-    eski:=yerel_dizi(u8,64); bellek_kopyala(adres(eski),adres(g.tahta),64); C:=u64(0);
+    eski:=yerel_dizi(u8,64); bellek_kopyala(adres(eski),tahta,64); C:=u64(0);
     yinele(i:=g.adet-1;i>=0;i-=1) { sq:=i64(g.kare[i]); eski[sq]=g.taş[i]; C|=bit(sq); }
     E:=u64(0); yinele(i:=0;i<g.adet;i+=1) { sq:=i64(g.kare[i]); eğer eski[sq]==u8(0) { E|=bit(sq); } }
     eski_dolu:=(g.dolu^(g.dolu&C))|(C^E);
-    etkin:=yerel_dizi(i64,2); çev:=yerel_dizi(i64,2);
+    etkin:=yerel_dizi(i64,2); çev:=yerel_dizi(i64,2); bağ:=yerel_dizi(i64,2);
     yinele(p:=0;p<2;p+=1) {
         a:=adres_ekle(dst,p*s8_BK); b:=adres_ekle(src,p*s8_BK);
-        c:=s8_bağlam(i64(g.şah[p]),p); çev[p]=(p*56)^(c&7);
-        eğer c!=i64(i32_oku(b,s8_PQ+8)) { etkin[p]=0; sürdür; }
+        c:=s8_bağlam_tam(i64(g.şah[p]),p,s8_uzman_tahta(tahta,g.dolu,p)); bağ[p]=c; çev[p]=(p*56)^(c&7);
+        eğer c!=i64(i32_oku(b,s8_ctx)) { etkin[p]=0; sürdür; }
         etkin[p]=1;
         başla:=s8_psq_hızlı(a,b,g,p,c);
         yinele(i:=başla;i<g.adet;i+=1) {
             sq:=i64(g.kare[i]); önce:=i64(g.taş[i]); sonra:=i64(g.yeni[i]);
             eğer önce==sonra { sürdür; }
-            eğer önce!=0 { s8_satır(a,kn_kimlik(önce,sq,p,c),-1); }
-            eğer sonra!=0 { s8_satır(a,kn_kimlik(sonra,sq,p,c),1); }
+            eğer önce!=0 { s8_satır_tam(a,kn_kimlik(önce,sq,p,c),s8_psqt_kimlik(önce,sq,p),-1); }
+            eğer sonra!=0 { s8_satır_tam(a,kn_kimlik(sonra,sq,p,c),s8_psqt_kimlik(sonra,sq,p),1); }
         }
     }
     a0:=dst; a1:=adres_ekle(dst,s8_BK); e0:=etkin[0]!=0; e1:=etkin[1]!=0;
@@ -1005,34 +1237,36 @@ işlev s8_güncelle_da(dst:adres,src:adres,g:İz) {
     bb=Etk; ilişki:=(e0 || e1) && s8_direkt!=0; bay:=seç(e0,1,0)|seç(e1,2,0); çv:=çev[0]|(çev[1]<<8);
     bb!=u64(0) iken {
         sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
-        t:=i64(g.tahta[sq]); eskiA:=u64_oku(Aes,sq);
+        t:=i64(bayt_oku(tahta,sq)); eskiA:=u64_oku(Aes,sq);
         yeni:=u64(0); eğer t!=0 { yeni=saldırı(tür(t),sq,g.dolu,renk(t)); }
         u64_yaz(Ay,sq,yeni);
         eğer !ilişki { sürdür; }
         eğer (C&bit(sq))!=u64(0) {
 
             eğer eski[sq]!=u8(0) { tr_d_saldıran(a0,a1,bay,çv,adres(eski),sq,eskiA,eski_dolu); }
-            eğer t!=0 { tr_d_saldıran(a0,a1,bay|4,çv,adres(g.tahta),sq,yeni,g.dolu); }
+            eğer t!=0 { tr_d_saldıran(a0,a1,bay|4,çv,tahta,sq,yeni,g.dolu); }
         } yoksa {
 
             T:=((eskiA&eski_dolu)^(yeni&g.dolu))|((eskiA|yeni)&C);
             eğer T!=u64(0) {
                 tr_d_saldıran(a0,a1,bay,çv,adres(eski),sq,eskiA&T,eski_dolu);
-                tr_d_saldıran(a0,a1,bay|4,çv,adres(g.tahta),sq,yeni&T,g.dolu);
+                tr_d_saldıran(a0,a1,bay|4,çv,tahta,sq,yeni&T,g.dolu);
             }
         }
     }
 
     yinele(p:=0;p<2;p+=1) {
         eğer etkin[p]!=0 { sürdür; }
-        a:=adres_ekle(dst,p*s8_BK); c:=s8_bağlam(i64(g.şah[p]),p);
-        bellek_sıfırla(a,s8_BK); bellek_kopyala(a,adres_ekle(ağ,s8_BIAS),s8_AB); i32_yaz(a,s8_PQ+8,i32(c));
-        yinele(sq:=0;sq<64;sq+=1) { t:=i64(g.tahta[sq]); eğer t!=0 { s8_satır(a,kn_kimlik(t,sq,p,c),1); } }
-        eğer s8_direkt { tr_da_bakış(a,adres(g.tahta),g.dolu,p,çev[p],Ay); }
+        a:=adres_ekle(dst,p*s8_BK); c:=bağ[p];
+        bellek_sıfırla(a,s8_BK); bellek_kopyala(a,adres_ekle(ağ,s8_BIAS),s8_AB); i32_yaz(a,s8_ctx,i32(c));
+        yinele(sq:=0;sq<64;sq+=1) { t:=i64(bayt_oku(tahta,sq)); eğer t!=0 { s8_satır_tam(a,kn_kimlik(t,sq,p,c),s8_psqt_kimlik(t,sq,p),1); } }
+        eğer s8_direkt { tr_da_bakış(a,tahta,g.dolu,p,çev[p],Ay); }
     }
 }
 
 yapı S8Satırlar { ek:u64[576]; çıkar:u64[576]; ne:i64; nc:i64; pe:i64; pc:i64; }
+
+yapı S8KüçükSatır { ek:u64[128]; çıkar:u64[128]; ne:i64; nc:i64; pe:i64; pc:i64; }
 işlev s8_liste_ekle(l:S8Satırlar,w:adres,ekle:i64) {
     eğer ekle { adres_yaz(adres(l.ek),l.ne,w); l.ne+=1; } yoksa { adres_yaz(adres(l.çıkar),l.nc,w); l.nc+=1; }
 }
@@ -1043,11 +1277,22 @@ işlev s8_liste_psq(l:S8Satırlar,d:adres,f:i64,ekle:i64) {
     yoksa { vektör_topla_i32(e,e,adres_ekle(s8_psqt_eksi,f*32),8); }
 }
 
-genel tr_ofs_adım:i64=-1; genel tr_ofs_sıra:i64[64]; genel tr_ofs_t0:i64[16]; genel tr_ofs_t1:i64[16]; genel tr_ofs_t:i64[32];
+genel tr_ofs_adım:i64=-1; genel tr_ofs_ağ:adres=0; genel tr_satır_taban:u64[768]; genel tr_sıra_taban:u64[768];
+genel tr_ofs_sıra:i64[64]; genel tr_ofs_t0:i64[16]; genel tr_ofs_t1:i64[16]; genel tr_ofs_t:i64[32]; genel tr_s_t:i64[32];
+tablo s8_sınıf_maske:u8[13]={0,1,4,16,32,48,8,2,4,16,32,48,8};
 işlev tr_ofs_kur(adım:i64) {
+    taban:=adres_ekle(ağ,s8_REL);
+    yinele(s0:=0;s0<768;s0+=1) {
+        tr_satır_taban[s0]=adres_bitleri(adres_ekle(taban,i64(tr_taban[s0])*12*adım));
+        tr_sıra_taban[s0]=adres_bitleri(adres_ekle(adres(tr_sıra),seç(s0>=448,s0-384,s0)*64));
+    }
     yinele(i:=0;i<64;i+=1) { tr_ofs_sıra[i]=i*12*adım; }
-    yinele(tt:=0;tt<16;tt+=1) { tr_ofs_t0[tt]=(tt-1)*adım; tr_ofs_t1[tt]=seç(tt>6,tt-7,tt+5)*adım; tr_ofs_t[tt]=tr_ofs_t0[tt]; tr_ofs_t[16+tt]=tr_ofs_t1[tt]; }
-    tr_ofs_adım=adım;
+    yinele(tt:=0;tt<16;tt+=1) {
+        tr_ofs_t0[tt]=(tt-1)*adım; tr_ofs_t1[tt]=seç(tt>6,tt-7,tt+5)*adım;
+        tr_ofs_t[tt]=tr_ofs_t0[tt]; tr_ofs_t[16+tt]=tr_ofs_t1[tt];
+        tr_s_t[tt]=(tt-1)*64; tr_s_t[16+tt]=seç(tt>6,tt-7,tt+5)*64;
+    }
+    tr_ofs_adım=adım; tr_ofs_ağ=ağ;
 }
 işlev tr_liste_saldıran(a0:S8Satırlar,a1:S8Satırlar,bayrak:i64,çevler:i64,tahta:adres,s:i64,att:u64,dolu:u64) {
     e0:=(bayrak&1)!=0; e1:=(bayrak&2)!=0; ekle:=(bayrak&4)!=0;
@@ -1057,26 +1302,30 @@ işlev tr_liste_saldıran(a0:S8Satırlar,a1:S8Satırlar,bayrak:i64,çevler:i64,t
     eğer (s8_rel_süz&2)!=0 && k==1 { h&=~tr_piyonlar(tahta,r); }
     eğer s8_rakip_yalnız { h&=~tr_renk_kareleri(tahta,h,r); }
     eğer h==u64(0) { dön 0; }
-    adım:=s8_RK*s8_rel_bayt; eğer adım!=tr_ofs_adım { tr_ofs_kur(adım); }
-    taban:=adres_ekle(ağ,s8_REL);
+    adım:=s8_RK*s8_rel_bayt; eğer adım!=tr_ofs_adım || ağ!=tr_ofs_ağ { tr_ofs_kur(adım); }
+    iki_hat:=!s8_tek_hat && adım>64; dört_hat:=adım>128;
 
     eğer e0 {
         ç0:=çevler&255; s0:=(r*6+k-1)*64+(s^ç0);
-        B0:=adres_ekle(taban,i64(tr_taban[s0])*12*adım); S0:=adres_ekle(adres(tr_sıra),s0*64);
+        B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(adres(tr_sıra),seç(s0>=448,s0-384,s0)*64);
         d0:=seç(ekle,adres(a0.ek),adres(a0.çıkar)); n0:=seç(ekle,a0.ne,a0.nc); x:=h;
         x!=u64(0) iken {
             q:=ilk_bit(i64(x)); x&=x-u64(1);
-            { öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(tahta,q))]); öngetir(öw); öngetir(adres_ekle(öw,64)); öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); adres_yaz(d0,n0,öw); } n0+=1;
+            öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(tahta,q))]);
+            öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } eğer dört_hat { öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); }
+            adres_yaz(d0,n0,öw); n0+=1;
         }
         eğer ekle { a0.ne=n0; } yoksa { a0.nc=n0; }
     }
     eğer e1 {
         ç1:=çevler>>8; s1:=((r^1)*6+k-1)*64+(s^ç1);
-        B1:=adres_ekle(taban,i64(tr_taban[s1])*12*adım); S1:=adres_ekle(adres(tr_sıra),s1*64);
+        B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(adres(tr_sıra),seç(s1>=448,s1-384,s1)*64);
         d1:=seç(ekle,adres(a1.ek),adres(a1.çıkar)); n1:=seç(ekle,a1.ne,a1.nc); x:=h;
         x!=u64(0) iken {
             q:=ilk_bit(i64(x)); x&=x-u64(1);
-            { öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(tahta,q))]); öngetir(öw); öngetir(adres_ekle(öw,64)); öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); adres_yaz(d1,n1,öw); } n1+=1;
+            öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(tahta,q))]);
+            öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } eğer dört_hat { öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); }
+            adres_yaz(d1,n1,öw); n1+=1;
         }
         eğer ekle { a1.ne=n1; } yoksa { a1.nc=n1; }
     }
@@ -1088,33 +1337,49 @@ işlev tr_liste_fark(a0:S8Satırlar,a1:S8Satırlar,bayrak:i64,çevler:i64,eski:a
     eğer (s8_rel_süz&2)!=0 && k==1 { çık&=~tr_piyonlar(eski,r); gir&=~tr_piyonlar(yeni,r); }
     eğer s8_rakip_yalnız { çık&=~tr_renk_kareleri(eski,çık,r); gir&=~tr_renk_kareleri(yeni,gir,r); }
     eğer (çık|gir)==u64(0) { dön 0; }
-    adım:=s8_RK*s8_rel_bayt; eğer adım!=tr_ofs_adım { tr_ofs_kur(adım); }
-    taban:=adres_ekle(ağ,s8_REL);
+    adım:=s8_RK*s8_rel_bayt; eğer adım!=tr_ofs_adım || ağ!=tr_ofs_ağ { tr_ofs_kur(adım); }
+    iki_hat:=!s8_tek_hat && adım>64; dört_hat:=adım>128;
     eğer (bayrak&1)!=0 {
         ç0:=çevler&255; s0:=(r*6+k-1)*64+(s^ç0);
-        B0:=adres_ekle(taban,i64(tr_taban[s0])*12*adım); S0:=adres_ekle(adres(tr_sıra),s0*64);
+        B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(adres(tr_sıra),seç(s0>=448,s0-384,s0)*64);
         n:=a0.nc; x:=çık; d:=adres(a0.çıkar);
-        x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); { öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(eski,q))]); öngetir(öw); öngetir(adres_ekle(öw,64)); öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); adres_yaz(d,n,öw); } n+=1; }
+        x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(eski,q))]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } eğer dört_hat { öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); } adres_yaz(d,n,öw); n+=1; }
         a0.nc=n; n=a0.ne; x=gir; d=adres(a0.ek);
-        x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); { öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(yeni,q))]); öngetir(öw); öngetir(adres_ekle(öw,64)); öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); adres_yaz(d,n,öw); } n+=1; }
+        x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(yeni,q))]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } eğer dört_hat { öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); } adres_yaz(d,n,öw); n+=1; }
         a0.ne=n;
     }
     eğer (bayrak&2)!=0 {
         ç1:=çevler>>8; s1:=((r^1)*6+k-1)*64+(s^ç1);
-        B1:=adres_ekle(taban,i64(tr_taban[s1])*12*adım); S1:=adres_ekle(adres(tr_sıra),s1*64);
+        B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(adres(tr_sıra),seç(s1>=448,s1-384,s1)*64);
         n:=a1.nc; x:=çık; d:=adres(a1.çıkar);
-        x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); { öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(eski,q))]); öngetir(öw); öngetir(adres_ekle(öw,64)); öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); adres_yaz(d,n,öw); } n+=1; }
+        x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(eski,q))]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } eğer dört_hat { öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); } adres_yaz(d,n,öw); n+=1; }
         a1.nc=n; n=a1.ne; x=gir; d=adres(a1.ek);
-        x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); { öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(yeni,q))]); öngetir(öw); öngetir(adres_ekle(öw,64)); öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); adres_yaz(d,n,öw); } n+=1; }
+        x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(yeni,q))]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } eğer dört_hat { öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); } adres_yaz(d,n,öw); n+=1; }
         a1.ne=n;
     }
 }
 
-işlev tr_liste_bakış(l:S8Satırlar,p:i64,çev:i64,tahta:adres,dolu:u64,A:adres) {
-    adım:=s8_RK*s8_rel_bayt; eğer adım!=tr_ofs_adım { tr_ofs_kur(adım); }
-    taban:=adres_ekle(ağ,s8_REL); d:=adres(l.ek); n:=l.ne;
-    pt:=p*16;
-    bb:=dolu;
+işlev tr_liste_bakış_ptr(d:adres,p:i64,çev:i64,tahta:adres,dolu:u64,A:adres):i64 {
+    adım:=s8_RK*s8_rel_bayt; eğer adım!=tr_ofs_adım || ağ!=tr_ofs_ağ { tr_ofs_kur(adım); }
+    n:=0; pt:=p*16; bb:=dolu;
+    eğer s8_rel_süz==0 && s8_rakip_yalnız==0 && adım==128 {
+        iki_hat:=!s8_tek_hat;
+        bb!=u64(0) iken {
+            sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+            h:=u64_oku(A,sq)&dolu; eğer h==u64(0) { sürdür; }
+            t:=i64(bayt_oku(tahta,sq));
+            s0:=tr_s_t[pt+t]+(sq^çev);
+            B:=adres_ekle(0,i64(tr_satır_taban[s0])); S:=adres_ekle(0,i64(tr_sıra_taban[s0]));
+            h!=u64(0) iken {
+                q:=ilk_bit(i64(h)); h&=h-u64(1);
+                öw:=adres_ekle(B,tr_ofs_sıra[i64(bayt_oku(S,q^çev))]+tr_ofs_t[pt+i64(bayt_oku(tahta,q))]);
+                öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); }
+                adres_yaz(d,n,öw); n+=1;
+            }
+        }
+        dön n;
+    }
+    iki_hat:=!s8_tek_hat && adım>64; dört_hat:=adım>128;
     bb!=u64(0) iken {
         sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
         t:=i64(bayt_oku(tahta,sq)); k:=tür(t); r:=renk(t);
@@ -1124,13 +1389,18 @@ işlev tr_liste_bakış(l:S8Satırlar,p:i64,çev:i64,tahta:adres,dolu:u64,A:adre
         eğer s8_rakip_yalnız { h&=~tr_renk_kareleri(tahta,h,r); }
         eğer h==u64(0) { sürdür; }
         s0:=(seç(p==0,r,r^1)*6+k-1)*64+(sq^çev);
-        B:=adres_ekle(taban,i64(tr_taban[s0])*12*adım); S:=adres_ekle(adres(tr_sıra),s0*64);
+        B:=adres_ekle(0,i64(tr_satır_taban[s0])); S:=adres_ekle(adres(tr_sıra),seç(s0>=448,s0-384,s0)*64);
         h!=u64(0) iken {
             q:=ilk_bit(i64(h)); h&=h-u64(1);
-            { öw:=adres_ekle(B,tr_ofs_sıra[i64(bayt_oku(S,q^çev))]+tr_ofs_t[pt+i64(bayt_oku(tahta,q))]); öngetir(öw); öngetir(adres_ekle(öw,64)); öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); adres_yaz(d,n,öw); } n+=1;
+            öw:=adres_ekle(B,tr_ofs_sıra[i64(bayt_oku(S,q^çev))]+tr_ofs_t[pt+i64(bayt_oku(tahta,q))]);
+            öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } eğer dört_hat { öngetir(adres_ekle(öw,128)); öngetir(adres_ekle(öw,192)); }
+            adres_yaz(d,n,öw); n+=1;
         }
     }
-    l.ne=n;
+    dön n;
+}
+işlev tr_liste_bakış(l:S8Satırlar,p:i64,çev:i64,tahta:adres,dolu:u64,A:adres) {
+    l.ne=tr_liste_bakış_ptr(adres(l.ek),p,çev,tahta,dolu,A);
 }
 
 işlev s8_satırlar_geniş(a:adres,b:adres,l:S8Satırlar) {
@@ -1142,15 +1412,492 @@ işlev s8_satırlar_geniş(a:adres,b:adres,l:S8Satırlar) {
     eğer s8_rel_bayt==2 { satır_topla_çıkar_i16(a,b,s8_A,adres(l.ek),l.ne,adres(l.çıkar),l.nc); dön 0; }
     satır_topla_çıkar_karma(a,b,s8_A,adres(l.ek),adres(l.çıkar),&l.ne);
 }
-işlev s8_güncelle_toplu(dst:adres,src:adres,g:İz,önbellek:adres,bb_yeni:adres) {
+
+işlev s8_psq_genel_netv4(dst:adres,src:adres,g:İz,listeler:adres):i64 {
+    etkin0:=0; etkin1:=0; ç0:=0; ç1:=0;
+    psqt_t:=adres_ekle(ağ,s8_PSQT);
+    tmp16:=yerel_dizi(i16,8); sıfır16:=yerel_dizi(i16,8); bellek_sıfırla(adres(sıfır16),16);
+    yinele(p:=0;p<2;p+=1) {
+        a:=adres_ekle(dst,p*2112); b:=adres_ekle(src,p*2112);
+        sh:=i64(g.şah[p])^(p*56); ayn:=seç((sh&7)>=4,7,0); sh=sh^ayn;
+        c:=(2*(sh>>3)+((sh&7)>>1))*8+ayn;
+        çv:=(p*56)^ayn;
+        eğer p==0 { ç0=çv; } yoksa { ç1=çv; }
+        eğer c!=i64(i32_oku(b,520)) { sürdür; }
+        eğer p==0 { etkin0=1; } yoksa { etkin1=1; }
+        l:=gör(S8KüçükSatır,adres_ekle(listeler,p*boyut(S8KüçükSatır))); ne:=0; nc:=0;
+        e:=adres_ekle(a,2048); bp:=adres_ekle(b,2048); ekay:=bp;
+        bk_taban:=(c>>3)*768; pt:=p*16;
+        yinele(i:=0;i<g.adet;i+=1) {
+            sq:=i64(g.kare[i]); önce:=i64(g.taş[i]); sonra:=i64(g.yeni[i]);
+            eğer önce==sonra { sürdür; }
+            eğer önce!=0 {
+                f:=bk_taban+tr_s_t[pt+önce]+(sq^çv);
+                w:=adres_ekle(ağ,f*2048); öngetir(w); öngetir(adres_ekle(w,256));
+                eğer !s8_tek_hat { öngetir(adres_ekle(w,64)); öngetir(adres_ekle(w,128)); öngetir(adres_ekle(w,192)); }
+                adres_yaz(adres(l.çıkar),nc,w); nc+=1;
+                vektör_çıkar_i16(adres(tmp16),adres(sıfır16),adres_ekle(psqt_t,f*16),8);
+                vektör_topla_i16_i32(e,ekay,adres(tmp16),8); ekay=e;
+            }
+            eğer sonra!=0 {
+                f:=bk_taban+tr_s_t[pt+sonra]+(sq^çv);
+                w:=adres_ekle(ağ,f*2048); öngetir(w); öngetir(adres_ekle(w,256));
+                eğer !s8_tek_hat { öngetir(adres_ekle(w,64)); öngetir(adres_ekle(w,128)); öngetir(adres_ekle(w,192)); }
+                adres_yaz(adres(l.ek),ne,w); ne+=1;
+                vektör_topla_i16_i32(e,ekay,adres_ekle(psqt_t,f*16),8); ekay=e;
+            }
+        }
+        eğer ekay!=e { bellek_kopyala(e,bp,32); }
+        i32_yaz(a,520,i32(c));
+        l.pe=ne; l.pc=nc; l.ne=ne; l.nc=nc;
+    }
+    dön etkin0|(etkin1<<1)|(ç0<<2)|(ç1<<8);
+}
+
+işlev s8_psq_genel_netv5(dst:adres,src:adres,g:İz,listeler:adres,u0:i64,u1:i64):i64 {
+    etkin0:=0; etkin1:=0; ç0:=0; ç1:=0;
+    psqt_t:=adres_ekle(ağ,s8_PSQT); y:=s8_yığın; y2:=y*2; y4:=y*4; bk_b:=s8_BK; ctx:=s8_ctx;
+    kbs:=seç(s8_PSQ==12288,16,32);
+    tmp16:=yerel_dizi(i16,32); sıfır16:=yerel_dizi(i16,32); bellek_sıfırla(adres(sıfır16),64);
+    yinele(p:=0;p<2;p+=1) {
+        a:=adres_ekle(dst,p*bk_b); b:=adres_ekle(src,p*bk_b);
+        u:=seç(p==0,u0,u1);
+        c:=s8_bağlam_tam(i64(g.şah[p]),p,u);
+        çv:=(p*56)^(c&7);
+        eğer p==0 { ç0=çv; } yoksa { ç1=çv; }
+
+        e:=adres_ekle(a,2048); bp:=adres_ekle(b,2048); ekay:=bp;
+        p56:=p*56; pt:=p*16;
+        same:=c==i64(i32_oku(b,ctx));
+        eğer same {
+            eğer p==0 { etkin0=1; } yoksa { etkin1=1; }
+        }
+        l:=gör(S8KüçükSatır,adres_ekle(listeler,p*boyut(S8KüçükSatır))); ne:=0; nc:=0;
+        bk_taban:=(c>>3)*768;
+        yinele(i:=0;i<g.adet;i+=1) {
+            sq:=i64(g.kare[i]); önce:=i64(g.taş[i]); sonra:=i64(g.yeni[i]);
+            eğer önce==sonra { sürdür; }
+            eğer önce!=0 {
+                pf:=tr_s_t[pt+önce]+(sq^p56);
+                vektör_çıkar_i16(adres(tmp16),adres(sıfır16),adres_ekle(psqt_t,pf*y2),y);
+                vektör_topla_i16_i32(e,ekay,adres(tmp16),y); ekay=e;
+                eğer same {
+                    f:=bk_taban+tr_s_t[pt+önce]+(sq^çv);
+                    w:=adres_ekle(ağ,f*1024); öngetir(w); öngetir(adres_ekle(w,128));
+                    eğer !s8_tek_hat { öngetir(adres_ekle(w,64)); öngetir(adres_ekle(w,192)); }
+                    adres_yaz(adres(l.çıkar),nc,w); nc+=1;
+                }
+            }
+            eğer sonra!=0 {
+                pf:=tr_s_t[pt+sonra]+(sq^p56);
+                vektör_topla_i16_i32(e,ekay,adres_ekle(psqt_t,pf*y2),y); ekay=e;
+                eğer same {
+                    f:=bk_taban+tr_s_t[pt+sonra]+(sq^çv);
+                    w:=adres_ekle(ağ,f*1024); öngetir(w); öngetir(adres_ekle(w,128));
+                    eğer !s8_tek_hat { öngetir(adres_ekle(w,64)); öngetir(adres_ekle(w,192)); }
+                    adres_yaz(adres(l.ek),ne,w); ne+=1;
+                }
+            }
+        }
+        eğer ekay!=e { bellek_kopyala(e,bp,y4); }
+        i32_yaz(a,ctx,i32(c));
+        eğer same { l.pe=ne; l.pc=nc; l.ne=ne; l.nc=nc; }
+    }
+    dön etkin0|(etkin1<<1)|(ç0<<2)|(ç1<<8);
+}
+
+işlev s8_güncelle_netv5(dst:adres,src:adres,g:İz,önbellek:adres,tahta:adres,bb_yeni:adres) {
+    rk:=s8_RK;
+    eğer tr_ofs_adım!=rk || tr_ofs_ağ!=ağ { tr_ofs_kur(rk); }
+    listeler:=yerel_dizi(S8KüçükSatır,2);
+    a0:=listeler[0]; a1:=listeler[1];
+    bk_b:=s8_BK; tro:=s8_TRO; ctx:=s8_ctx; y:=s8_yığın; y2:=y*2;
+    Aes:=adres_ekle(src,tro); Ay:=adres_ekle(dst,tro);
+    bellek_kopyala(Ay,Aes,512);
+    eski:=yerel_dizi(u8,64); bellek_kopyala(adres(eski),tahta,64);
+    u0:=s8_uzman_bb(bb_yeni,0); u1:=s8_uzman_bb(bb_yeni,1);
+    sıradan:=g.adet==2 && g.yeni[0]==u8(0) && g.yeni[1]==g.taş[0];
+    C:=u64(0); eski_dolu:=u64(0); occ_diff:=u64(0);
+    etkin0:=0; etkin1:=0; ç0:=0; ç1:=0; c0:=0; c1:=0;
+    iki_hat:=!s8_tek_hat; dört_hat:=rk>128;
+    eğer sıradan {
+        ka:=i64(g.kare[0]); kb:=i64(g.kare[1]); tp:=i64(g.taş[0]); eb:=i64(g.taş[1]);
+        eski[ka]=u8(tp); eski[kb]=u8(eb);
+        b0:=bit(ka); C=b0|bit(kb);
+        eğer eb==0 { eski_dolu=g.dolu^C; occ_diff=C; }
+        yoksa { eski_dolu=g.dolu|b0; occ_diff=b0; }
+        psqt_t:=adres_ekle(ağ,s8_PSQT); tmp16:=yerel_dizi(i16,32);
+
+        c0=s8_bağlam_tam(i64(g.şah[0]),0,u0); ayn0:=c0&7; ç0=ayn0;
+        pfa0:=tr_s_t[tp]+ka; pfb0:=tr_s_t[tp]+kb;
+        vektör_çıkar_i16(adres(tmp16),adres_ekle(psqt_t,pfb0*y2),adres_ekle(psqt_t,pfa0*y2),y);
+        eğer eb!=0 {
+            pfc0:=tr_s_t[eb]+kb;
+            vektör_çıkar_i16(adres(tmp16),adres(tmp16),adres_ekle(psqt_t,pfc0*y2),y);
+        }
+        vektör_topla_i16_i32(adres_ekle(dst,2048),adres_ekle(src,2048),adres(tmp16),y);
+        i32_yaz(dst,ctx,i32(c0));
+        eğer c0==i64(i32_oku(src,ctx)) {
+            etkin0=1;
+            bt:=(c0>>3)*768+tr_s_t[tp]; fa:=bt+(ka^ayn0); fb:=bt+(kb^ayn0);
+            wa:=adres_ekle(ağ,fa*1024); öngetir(wa); öngetir(adres_ekle(wa,128));
+            wb:=adres_ekle(ağ,fb*1024); öngetir(wb); öngetir(adres_ekle(wb,128));
+            eğer iki_hat { öngetir(adres_ekle(wa,64)); öngetir(adres_ekle(wa,192)); öngetir(adres_ekle(wb,64)); öngetir(adres_ekle(wb,192)); }
+            adres_yaz(adres(a0.çıkar),0,wa); adres_yaz(adres(a0.ek),0,wb);
+            nc:=1;
+            eğer eb!=0 {
+                fc:=(c0>>3)*768+tr_s_t[eb]+(kb^ayn0);
+                wc:=adres_ekle(ağ,fc*1024); öngetir(wc); öngetir(adres_ekle(wc,128));
+                eğer iki_hat { öngetir(adres_ekle(wc,64)); öngetir(adres_ekle(wc,192)); }
+                adres_yaz(adres(a0.çıkar),1,wc); nc=2;
+            }
+            a0.pe=1; a0.pc=nc; a0.ne=1; a0.nc=nc;
+        }
+
+        c1=s8_bağlam_tam(i64(g.şah[1]),1,u1); ayn1:=c1&7; ç1=56^ayn1;
+        d1p:=adres_ekle(dst,bk_b); s1p:=adres_ekle(src,bk_b);
+        pfa1:=tr_s_t[16+tp]+(ka^56); pfb1:=tr_s_t[16+tp]+(kb^56);
+        vektör_çıkar_i16(adres(tmp16),adres_ekle(psqt_t,pfb1*y2),adres_ekle(psqt_t,pfa1*y2),y);
+        eğer eb!=0 {
+            pfc1:=tr_s_t[16+eb]+(kb^56);
+            vektör_çıkar_i16(adres(tmp16),adres(tmp16),adres_ekle(psqt_t,pfc1*y2),y);
+        }
+        vektör_topla_i16_i32(adres_ekle(d1p,2048),adres_ekle(s1p,2048),adres(tmp16),y);
+        i32_yaz(d1p,ctx,i32(c1));
+        eğer c1==i64(i32_oku(s1p,ctx)) {
+            etkin1=1;
+            bt:=(c1>>3)*768+tr_s_t[16+tp]; fa:=bt+(ka^ç1); fb:=bt+(kb^ç1);
+            wa:=adres_ekle(ağ,fa*1024); öngetir(wa); öngetir(adres_ekle(wa,128));
+            wb:=adres_ekle(ağ,fb*1024); öngetir(wb); öngetir(adres_ekle(wb,128));
+            eğer iki_hat { öngetir(adres_ekle(wa,64)); öngetir(adres_ekle(wa,192)); öngetir(adres_ekle(wb,64)); öngetir(adres_ekle(wb,192)); }
+            adres_yaz(adres(a1.çıkar),0,wa); adres_yaz(adres(a1.ek),0,wb);
+            nc:=1;
+            eğer eb!=0 {
+                fc:=(c1>>3)*768+tr_s_t[16+eb]+(kb^ç1);
+                wc:=adres_ekle(ağ,fc*1024); öngetir(wc); öngetir(adres_ekle(wc,128));
+                eğer iki_hat { öngetir(adres_ekle(wc,64)); öngetir(adres_ekle(wc,192)); }
+                adres_yaz(adres(a1.çıkar),1,wc); nc=2;
+            }
+            a1.pe=1; a1.pc=nc; a1.ne=1; a1.nc=nc;
+        }
+    } yoksa {
+        E:=u64(0);
+        yinele(i:=g.adet-1;i>=0;i-=1) { sq:=i64(g.kare[i]); eski[sq]=g.taş[i]; C|=bit(sq); eğer g.taş[i]==u8(0) { E|=bit(sq); } }
+        eski_dolu=(g.dolu^(g.dolu&C))|(C^E);
+        occ_diff=eski_dolu^g.dolu;
+        pk:=s8_psq_genel_netv5(dst,src,g,adres(listeler),u0,u1);
+        etkin0=pk&1; etkin1=(pk>>1)&1; ç0=(pk>>2)&63; ç1=(pk>>8)&63;
+        c0=s8_bağlam_tam(i64(g.şah[0]),0,u0); c1=s8_bağlam_tam(i64(g.şah[1]),1,u1);
+    }
+    Etk:=u64(0); nc_m:=~C;
+    wp:=u64_oku(bb_yeni,1)&nc_m; bp:=u64_oku(bb_yeni,7)&nc_m;
+    atlar:=(u64_oku(bb_yeni,2)|u64_oku(bb_yeni,8))&nc_m;
+    şahlar:=(u64_oku(bb_yeni,6)|u64_oku(bb_yeni,12))&nc_m;
+    qbb:=u64_oku(bb_yeni,5)|u64_oku(bb_yeni,11);
+    çapraz:=(u64_oku(bb_yeni,3)|u64_oku(bb_yeni,9)|qbb)&nc_m;
+    düz:=(u64_oku(bb_yeni,4)|u64_oku(bb_yeni,10)|qbb)&nc_m;
+    bb:=C;
+    bb!=u64(0) iken {
+        sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+        Etk|=(piyon_alanı[64+sq]&wp)|(piyon_alanı[sq]&bp)|(at_alanı[sq]&atlar)|(şah_alanı[sq]&şahlar);
+        eğer (fil_ışını[sq]&çapraz)!=u64(0) { Etk|=fil_saldırısı(sq,eski_dolu)&çapraz; }
+        eğer (kale_ışını[sq]&düz)!=u64(0) { Etk|=kale_saldırısı(sq,eski_dolu)&düz; }
+    }
+    ek0_p:=adres(a0.ek); çk0_p:=adres(a0.çıkar); ne0:=a0.ne; nc0:=a0.nc;
+    ek1_p:=adres(a1.ek); çk1_p:=adres(a1.çıkar); ne1:=a1.ne; nc1:=a1.nc;
+    ilişki:=etkin0 || etkin1;
+    bb=C;
+    bb!=u64(0) iken {
+        sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+        t:=i64(bayt_oku(tahta,sq));
+        yeni:=u64(0); eğer t!=0 { yeni=saldırı(tür(t),sq,g.dolu,renk(t)); }
+        u64_yaz(Ay,sq,yeni);
+        eğer !ilişki { sürdür; }
+        ot:=i64(eski[sq]); h:=u64_oku(Aes,sq)&eski_dolu;
+        eğer ot!=0 && h!=u64(0) {
+            eğer etkin0 && etkin1 {
+                s0:=tr_s_t[ot]+(sq^ç0); B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(0,i64(tr_sıra_taban[s0]));
+                s1:=tr_s_t[16+ot]+(sq^ç1); B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(0,i64(tr_sıra_taban[s1]));
+                x:=h;
+                x!=u64(0) iken {
+                    q:=ilk_bit(i64(x)); x&=x-u64(1); eq:=i64(eski[q]);
+                    öw0:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[eq]); öngetir(öw0); öngetir(adres_ekle(öw0,128)); adres_yaz(çk0_p,nc0,öw0); nc0+=1;
+                    öw1:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[eq]); öngetir(öw1); öngetir(adres_ekle(öw1,128)); adres_yaz(çk1_p,nc1,öw1); nc1+=1;
+                }
+            } yoksa eğer etkin0 {
+                s0:=tr_s_t[ot]+(sq^ç0); B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(0,i64(tr_sıra_taban[s0])); x:=h;
+                x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw0:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(eski[q])]); öngetir(öw0); öngetir(adres_ekle(öw0,128)); adres_yaz(çk0_p,nc0,öw0); nc0+=1; }
+            } yoksa {
+                s1:=tr_s_t[16+ot]+(sq^ç1); B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(0,i64(tr_sıra_taban[s1])); x:=h;
+                x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw1:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(eski[q])]); öngetir(öw1); öngetir(adres_ekle(öw1,128)); adres_yaz(çk1_p,nc1,öw1); nc1+=1; }
+            }
+        }
+        h=yeni&g.dolu;
+        eğer t!=0 && h!=u64(0) {
+            eğer etkin0 && etkin1 {
+                s0:=tr_s_t[t]+(sq^ç0); B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(0,i64(tr_sıra_taban[s0]));
+                s1:=tr_s_t[16+t]+(sq^ç1); B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(0,i64(tr_sıra_taban[s1]));
+                x:=h;
+                x!=u64(0) iken {
+                    q:=ilk_bit(i64(x)); x&=x-u64(1); tq:=i64(bayt_oku(tahta,q));
+                    öw0:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[tq]); öngetir(öw0); öngetir(adres_ekle(öw0,128)); adres_yaz(ek0_p,ne0,öw0); ne0+=1;
+                    öw1:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[tq]); öngetir(öw1); öngetir(adres_ekle(öw1,128)); adres_yaz(ek1_p,ne1,öw1); ne1+=1;
+                }
+            } yoksa eğer etkin0 {
+                s0:=tr_s_t[t]+(sq^ç0); B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(0,i64(tr_sıra_taban[s0])); x:=h;
+                x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw0:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(tahta,q))]); öngetir(öw0); öngetir(adres_ekle(öw0,128)); adres_yaz(ek0_p,ne0,öw0); ne0+=1; }
+            } yoksa {
+                s1:=tr_s_t[16+t]+(sq^ç1); B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(0,i64(tr_sıra_taban[s1])); x:=h;
+                x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw1:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(tahta,q))]); öngetir(öw1); öngetir(adres_ekle(öw1,128)); adres_yaz(ek1_p,ne1,öw1); ne1+=1; }
+            }
+        }
+    }
+    c_eski:=C&eski_dolu; c_yeni:=C&g.dolu;
+    bb=Etk;
+    bb!=u64(0) iken {
+        sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+        t:=i64(bayt_oku(tahta,sq)); eskiA:=u64_oku(Aes,sq);
+        kt:=tür(t); çık:=u64(0); gir:=u64(0);
+        eğer u64(kt-3)>u64(2) || (eskiA&occ_diff)==u64(0) {
+            eğer !ilişki { sürdür; }
+            çık=eskiA&c_eski; gir=eskiA&c_yeni;
+        } yoksa {
+            yeni:=seç(kt==3,fil_saldırısı(sq,g.dolu),seç(kt==4,kale_saldırısı(sq,g.dolu),fil_saldırısı(sq,g.dolu)|kale_saldırısı(sq,g.dolu)));
+            u64_yaz(Ay,sq,yeni);
+            eğer !ilişki { sürdür; }
+            eo:=eskiA&eski_dolu; yo:=yeni&g.dolu;
+            çık=eo&(~yo|C); gir=yo&(~eo|C);
+        }
+        eğer (çık|gir)==u64(0) { sürdür; }
+        eğer etkin0 && etkin1 {
+            s0:=tr_s_t[t]+(sq^ç0); B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(0,i64(tr_sıra_taban[s0]));
+            s1:=tr_s_t[16+t]+(sq^ç1); B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(0,i64(tr_sıra_taban[s1]));
+            x:=çık;
+            x!=u64(0) iken {
+                q:=ilk_bit(i64(x)); x&=x-u64(1); eq:=i64(eski[q]);
+                öw0:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[eq]); öngetir(öw0); öngetir(adres_ekle(öw0,128)); adres_yaz(çk0_p,nc0,öw0); nc0+=1;
+                öw1:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[eq]); öngetir(öw1); öngetir(adres_ekle(öw1,128)); adres_yaz(çk1_p,nc1,öw1); nc1+=1;
+            }
+            x=gir;
+            x!=u64(0) iken {
+                q:=ilk_bit(i64(x)); x&=x-u64(1); tq:=i64(bayt_oku(tahta,q));
+                öw0:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[tq]); öngetir(öw0); öngetir(adres_ekle(öw0,128)); adres_yaz(ek0_p,ne0,öw0); ne0+=1;
+                öw1:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[tq]); öngetir(öw1); öngetir(adres_ekle(öw1,128)); adres_yaz(ek1_p,ne1,öw1); ne1+=1;
+            }
+        } yoksa eğer etkin0 {
+            s0:=tr_s_t[t]+(sq^ç0); B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(0,i64(tr_sıra_taban[s0]));
+            x:=çık;
+            x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw0:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(eski[q])]); öngetir(öw0); öngetir(adres_ekle(öw0,128)); adres_yaz(çk0_p,nc0,öw0); nc0+=1; }
+            x=gir;
+            x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw0:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(tahta,q))]); öngetir(öw0); öngetir(adres_ekle(öw0,128)); adres_yaz(ek0_p,ne0,öw0); ne0+=1; }
+        } yoksa {
+            s1:=tr_s_t[16+t]+(sq^ç1); B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(0,i64(tr_sıra_taban[s1]));
+            x:=çık;
+            x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw1:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(eski[q])]); öngetir(öw1); öngetir(adres_ekle(öw1,128)); adres_yaz(çk1_p,nc1,öw1); nc1+=1; }
+            x=gir;
+            x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw1:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(tahta,q))]); öngetir(öw1); öngetir(adres_ekle(öw1,128)); adres_yaz(ek1_p,ne1,öw1); ne1+=1; }
+        }
+    }
+    eğer etkin0 {
+        satır_topla_çıkar_i8_i16(dst,src,rk,ek0_p,ne0,çk0_p,nc0);
+        yinele(j:=0;j<a0.pe;j+=1) { adres_yaz(ek0_p,j,adres_ekle(adres_oku(ek0_p,j),rk)); }
+        yinele(j:=0;j<a0.pc;j+=1) { adres_yaz(çk0_p,j,adres_ekle(adres_oku(çk0_p,j),rk)); }
+        satır_topla_çıkar_i8_i16(adres_ekle(dst,rk*2),adres_ekle(src,rk*2),1024-rk,ek0_p,a0.pe,çk0_p,a0.pc);
+    } yoksa { s8_bakış_önbellek_netv5(dst,tahta,g.dolu,0,c0,Ay,önbellek); }
+    eğer etkin1 {
+        d1:=adres_ekle(dst,bk_b); s1p:=adres_ekle(src,bk_b);
+        satır_topla_çıkar_i8_i16(d1,s1p,rk,ek1_p,ne1,çk1_p,nc1);
+        yinele(j:=0;j<a1.pe;j+=1) { adres_yaz(ek1_p,j,adres_ekle(adres_oku(ek1_p,j),rk)); }
+        yinele(j:=0;j<a1.pc;j+=1) { adres_yaz(çk1_p,j,adres_ekle(adres_oku(çk1_p,j),rk)); }
+        satır_topla_çıkar_i8_i16(adres_ekle(d1,rk*2),adres_ekle(s1p,rk*2),1024-rk,ek1_p,a1.pe,çk1_p,a1.pc);
+    } yoksa { s8_bakış_önbellek_netv5(adres_ekle(dst,bk_b),tahta,g.dolu,1,c1,Ay,önbellek); }
+}
+
+işlev s8_güncelle_netv4(dst:adres,src:adres,g:İz,önbellek:adres,tahta:adres,bb_yeni:adres) {
+    eğer tr_ofs_adım!=128 || tr_ofs_ağ!=ağ { tr_ofs_kur(128); }
+    listeler:=yerel_dizi(S8KüçükSatır,2);
+    a0:=listeler[0]; a1:=listeler[1];
+    Aes:=adres_ekle(src,4224); Ay:=adres_ekle(dst,4224);
+    bellek_kopyala(Ay,Aes,512);
+    eski:=yerel_dizi(u8,64); bellek_kopyala(adres(eski),tahta,64);
+    sıradan:=g.adet==2 && g.yeni[0]==u8(0) && g.yeni[1]==g.taş[0];
+    C:=u64(0); eski_dolu:=u64(0); occ_diff:=u64(0);
+    etkin0:=0; etkin1:=0; ç0:=0; ç1:=0;
+    iki_hat:=!s8_tek_hat;
+    eğer sıradan {
+        ka:=i64(g.kare[0]); kb:=i64(g.kare[1]); tp:=i64(g.taş[0]); eb:=i64(g.taş[1]);
+        eski[ka]=u8(tp); eski[kb]=u8(eb);
+        b0:=bit(ka); C=b0|bit(kb);
+        eğer eb==0 { eski_dolu=g.dolu^C; occ_diff=C; }
+        yoksa { eski_dolu=g.dolu|b0; occ_diff=b0; }
+        psqt_t:=adres_ekle(ağ,s8_PSQT); tmp16:=yerel_dizi(i16,8);
+
+        sh0:=i64(g.şah[0]); ayn0:=seç((sh0&7)>=4,7,0); sh0^=ayn0;
+        c0:=(2*(sh0>>3)+((sh0&7)>>1))*8+ayn0; ç0=ayn0;
+        eğer c0==i64(i32_oku(src,520)) {
+            etkin0=1;
+            bt:=(c0>>3)*768+tr_s_t[tp]; fa:=bt+(ka^ayn0); fb:=bt+(kb^ayn0);
+            wa:=adres_ekle(ağ,fa*2048); öngetir(wa); öngetir(adres_ekle(wa,256));
+            wb:=adres_ekle(ağ,fb*2048); öngetir(wb); öngetir(adres_ekle(wb,256));
+            eğer iki_hat {
+                öngetir(adres_ekle(wa,64)); öngetir(adres_ekle(wa,128)); öngetir(adres_ekle(wa,192));
+                öngetir(adres_ekle(wb,64)); öngetir(adres_ekle(wb,128)); öngetir(adres_ekle(wb,192));
+            }
+            adres_yaz(adres(a0.çıkar),0,wa); adres_yaz(adres(a0.ek),0,wb);
+            vektör_çıkar_i16(adres(tmp16),adres_ekle(psqt_t,fb*16),adres_ekle(psqt_t,fa*16),8);
+            nc:=1;
+            eğer eb!=0 {
+                fc:=(c0>>3)*768+tr_s_t[eb]+(kb^ayn0);
+                wc:=adres_ekle(ağ,fc*2048); öngetir(wc); öngetir(adres_ekle(wc,256));
+                eğer iki_hat { öngetir(adres_ekle(wc,64)); öngetir(adres_ekle(wc,128)); öngetir(adres_ekle(wc,192)); }
+                adres_yaz(adres(a0.çıkar),1,wc); nc=2;
+                vektör_çıkar_i16(adres(tmp16),adres(tmp16),adres_ekle(psqt_t,fc*16),8);
+            }
+            vektör_topla_i16_i32(adres_ekle(dst,2048),adres_ekle(src,2048),adres(tmp16),8);
+            i32_yaz(dst,520,i32(c0));
+            a0.pe=1; a0.pc=nc; a0.ne=1; a0.nc=nc;
+        }
+
+        sh1:=i64(g.şah[1])^56; ayn1:=seç((sh1&7)>=4,7,0); sh1^=ayn1;
+        c1:=(2*(sh1>>3)+((sh1&7)>>1))*8+ayn1; ç1=56^ayn1;
+        d1p:=adres_ekle(dst,2112); s1p:=adres_ekle(src,2112);
+        eğer c1==i64(i32_oku(s1p,520)) {
+            etkin1=1;
+            bt:=(c1>>3)*768+tr_s_t[16+tp]; fa:=bt+(ka^ç1); fb:=bt+(kb^ç1);
+            wa:=adres_ekle(ağ,fa*2048); öngetir(wa); öngetir(adres_ekle(wa,256));
+            wb:=adres_ekle(ağ,fb*2048); öngetir(wb); öngetir(adres_ekle(wb,256));
+            eğer iki_hat {
+                öngetir(adres_ekle(wa,64)); öngetir(adres_ekle(wa,128)); öngetir(adres_ekle(wa,192));
+                öngetir(adres_ekle(wb,64)); öngetir(adres_ekle(wb,128)); öngetir(adres_ekle(wb,192));
+            }
+            adres_yaz(adres(a1.çıkar),0,wa); adres_yaz(adres(a1.ek),0,wb);
+            vektör_çıkar_i16(adres(tmp16),adres_ekle(psqt_t,fb*16),adres_ekle(psqt_t,fa*16),8);
+            nc:=1;
+            eğer eb!=0 {
+                fc:=(c1>>3)*768+tr_s_t[16+eb]+(kb^ç1);
+                wc:=adres_ekle(ağ,fc*2048); öngetir(wc); öngetir(adres_ekle(wc,256));
+                eğer iki_hat { öngetir(adres_ekle(wc,64)); öngetir(adres_ekle(wc,128)); öngetir(adres_ekle(wc,192)); }
+                adres_yaz(adres(a1.çıkar),1,wc); nc=2;
+                vektör_çıkar_i16(adres(tmp16),adres(tmp16),adres_ekle(psqt_t,fc*16),8);
+            }
+            vektör_topla_i16_i32(adres_ekle(d1p,2048),adres_ekle(s1p,2048),adres(tmp16),8);
+            i32_yaz(d1p,520,i32(c1));
+            a1.pe=1; a1.pc=nc; a1.ne=1; a1.nc=nc;
+        }
+    } yoksa {
+        E:=u64(0);
+        yinele(i:=g.adet-1;i>=0;i-=1) { sq:=i64(g.kare[i]); eski[sq]=g.taş[i]; C|=bit(sq); eğer g.taş[i]==u8(0) { E|=bit(sq); } }
+        eski_dolu=(g.dolu^(g.dolu&C))|(C^E);
+        occ_diff=eski_dolu^g.dolu;
+        pk:=s8_psq_genel_netv4(dst,src,g,adres(listeler));
+        etkin0=pk&1; etkin1=(pk>>1)&1; ç0=(pk>>2)&63; ç1=(pk>>8)&63;
+    }
+
+    Etk:=u64(0); nc_m:=~C;
+    wp:=u64_oku(bb_yeni,1)&nc_m; bp:=u64_oku(bb_yeni,7)&nc_m;
+    atlar:=(u64_oku(bb_yeni,2)|u64_oku(bb_yeni,8))&nc_m;
+    şahlar:=(u64_oku(bb_yeni,6)|u64_oku(bb_yeni,12))&nc_m;
+    qbb:=u64_oku(bb_yeni,5)|u64_oku(bb_yeni,11);
+    çapraz:=(u64_oku(bb_yeni,3)|u64_oku(bb_yeni,9)|qbb)&nc_m;
+    düz:=(u64_oku(bb_yeni,4)|u64_oku(bb_yeni,10)|qbb)&nc_m;
+    bb:=C;
+    bb!=u64(0) iken {
+        sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+        Etk|=(piyon_alanı[64+sq]&wp)|(piyon_alanı[sq]&bp)|(at_alanı[sq]&atlar)|(şah_alanı[sq]&şahlar);
+        eğer (fil_ışını[sq]&çapraz)!=u64(0) { Etk|=fil_saldırısı(sq,eski_dolu)&çapraz; }
+        eğer (kale_ışını[sq]&düz)!=u64(0) { Etk|=kale_saldırısı(sq,eski_dolu)&düz; }
+    }
+    ek0_p:=adres(a0.ek); çk0_p:=adres(a0.çıkar); ne0:=a0.ne; nc0:=a0.nc;
+    ek1_p:=adres(a1.ek); çk1_p:=adres(a1.çıkar); ne1:=a1.ne; nc1:=a1.nc;
+    ilişki:=etkin0 || etkin1;
+
+    bb=C;
+    bb!=u64(0) iken {
+        sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+        t:=i64(bayt_oku(tahta,sq));
+        yeni:=u64(0); eğer t!=0 { yeni=saldırı(tür(t),sq,g.dolu,renk(t)); }
+        u64_yaz(Ay,sq,yeni);
+        eğer !ilişki { sürdür; }
+        ot:=i64(eski[sq]); h:=u64_oku(Aes,sq)&eski_dolu;
+        eğer ot!=0 && h!=u64(0) {
+            eğer etkin0 {
+                s0:=tr_s_t[ot]+(sq^ç0); B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(0,i64(tr_sıra_taban[s0])); x:=h;
+                x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(eski[q])]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } adres_yaz(çk0_p,nc0,öw); nc0+=1; }
+            }
+            eğer etkin1 {
+                s1:=tr_s_t[16+ot]+(sq^ç1); B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(0,i64(tr_sıra_taban[s1])); x:=h;
+                x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(eski[q])]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } adres_yaz(çk1_p,nc1,öw); nc1+=1; }
+            }
+        }
+        h=yeni&g.dolu;
+        eğer t!=0 && h!=u64(0) {
+            eğer etkin0 {
+                s0:=tr_s_t[t]+(sq^ç0); B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(0,i64(tr_sıra_taban[s0])); x:=h;
+                x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(tahta,q))]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } adres_yaz(ek0_p,ne0,öw); ne0+=1; }
+            }
+            eğer etkin1 {
+                s1:=tr_s_t[16+t]+(sq^ç1); B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(0,i64(tr_sıra_taban[s1])); x:=h;
+                x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(tahta,q))]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } adres_yaz(ek1_p,ne1,öw); ne1+=1; }
+            }
+        }
+    }
+    c_eski:=C&eski_dolu; c_yeni:=C&g.dolu;
+    bb=Etk;
+    bb!=u64(0) iken {
+        sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+        t:=i64(bayt_oku(tahta,sq)); eskiA:=u64_oku(Aes,sq);
+        kt:=tür(t); çık:=u64(0); gir:=u64(0);
+        eğer u64(kt-3)>u64(2) || (eskiA&occ_diff)==u64(0) {
+            eğer !ilişki { sürdür; }
+            çık=eskiA&c_eski; gir=eskiA&c_yeni;
+        } yoksa {
+            yeni:=seç(kt==3,fil_saldırısı(sq,g.dolu),seç(kt==4,kale_saldırısı(sq,g.dolu),fil_saldırısı(sq,g.dolu)|kale_saldırısı(sq,g.dolu)));
+            u64_yaz(Ay,sq,yeni);
+            eğer !ilişki { sürdür; }
+            eo:=eskiA&eski_dolu; yo:=yeni&g.dolu;
+            çık=eo&(~yo|C); gir=yo&(~eo|C);
+        }
+        eğer (çık|gir)==u64(0) { sürdür; }
+        eğer etkin0 {
+            s0:=tr_s_t[t]+(sq^ç0); B0:=adres_ekle(0,i64(tr_satır_taban[s0])); S0:=adres_ekle(0,i64(tr_sıra_taban[s0]));
+            x:=çık;
+            x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(eski[q])]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } adres_yaz(çk0_p,nc0,öw); nc0+=1; }
+            x=gir;
+            x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B0,tr_ofs_sıra[i64(bayt_oku(S0,q^ç0))]+tr_ofs_t0[i64(bayt_oku(tahta,q))]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } adres_yaz(ek0_p,ne0,öw); ne0+=1; }
+        }
+        eğer etkin1 {
+            s1:=tr_s_t[16+t]+(sq^ç1); B1:=adres_ekle(0,i64(tr_satır_taban[s1])); S1:=adres_ekle(0,i64(tr_sıra_taban[s1]));
+            x:=çık;
+            x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(eski[q])]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } adres_yaz(çk1_p,nc1,öw); nc1+=1; }
+            x=gir;
+            x!=u64(0) iken { q:=ilk_bit(i64(x)); x&=x-u64(1); öw:=adres_ekle(B1,tr_ofs_sıra[i64(bayt_oku(S1,q^ç1))]+tr_ofs_t1[i64(bayt_oku(tahta,q))]); öngetir(öw); eğer iki_hat { öngetir(adres_ekle(öw,64)); } adres_yaz(ek1_p,ne1,öw); ne1+=1; }
+        }
+    }
+    a0.ne=ne0; a0.nc=nc0; a1.ne=ne1; a1.nc=nc1;
+    eğer etkin0 {
+        satır_topla_çıkar_karma(dst,src,128,ek0_p,çk0_p,&a0.ne);
+        yinele(j:=0;j<a0.pe;j+=1) { adres_yaz(ek0_p,j,adres_ekle(adres_oku(ek0_p,j),256)); }
+        yinele(j:=0;j<a0.pc;j+=1) { adres_yaz(çk0_p,j,adres_ekle(adres_oku(çk0_p,j),256)); }
+        satır_topla_çıkar_i16(adres_ekle(dst,256),adres_ekle(src,256),896,ek0_p,a0.pe,çk0_p,a0.pc);
+    } yoksa { s8_bakış_önbellek_netv4(dst,tahta,g.dolu,0,kn_bağlam(i64(g.şah[0]),0),Ay,önbellek); }
+    eğer etkin1 {
+        d1:=adres_ekle(dst,2112); s1p:=adres_ekle(src,2112);
+        satır_topla_çıkar_karma(d1,s1p,128,ek1_p,çk1_p,&a1.ne);
+        yinele(j:=0;j<a1.pe;j+=1) { adres_yaz(ek1_p,j,adres_ekle(adres_oku(ek1_p,j),256)); }
+        yinele(j:=0;j<a1.pc;j+=1) { adres_yaz(çk1_p,j,adres_ekle(adres_oku(çk1_p,j),256)); }
+        satır_topla_çıkar_i16(adres_ekle(d1,256),adres_ekle(s1p,256),896,ek1_p,a1.pe,çk1_p,a1.pc);
+    } yoksa { s8_bakış_önbellek_netv4(adres_ekle(dst,2112),tahta,g.dolu,1,kn_bağlam(i64(g.şah[1]),1),Ay,önbellek); }
+}
+işlev s8_güncelle_toplu(dst:adres,src:adres,g:İz,önbellek:adres,tahta:adres,bb_yeni:adres) {
     listeler:=yerel_dizi(S8Satırlar,2);
     Aes:=adres_ekle(src,s8_TRO); Ay:=adres_ekle(dst,s8_TRO);
     bellek_kopyala(Ay,Aes,512);
 
-    eski:=yerel_dizi(u8,64); bellek_kopyala(adres(eski),adres(g.tahta),64); C:=u64(0);
+    eski:=yerel_dizi(u8,64); bellek_kopyala(adres(eski),tahta,64); C:=u64(0);
     E:=u64(0);
     yinele(i:=g.adet-1;i>=0;i-=1) { sq:=i64(g.kare[i]); eski[sq]=g.taş[i]; C|=bit(sq); eğer g.taş[i]==u8(0) { E|=bit(sq); } }
     eski_dolu:=(g.dolu^(g.dolu&C))|(C^E);
+    occ_diff:=eski_dolu^g.dolu;
     etkin:=yerel_dizi(i64,2); çev:=yerel_dizi(i64,2);
     yinele(p:=0;p<2;p+=1) {
         a:=adres_ekle(dst,p*s8_BK); b:=adres_ekle(src,p*s8_BK);
@@ -1188,18 +1935,26 @@ işlev s8_güncelle_toplu(dst:adres,src:adres,g:İz,önbellek:adres,bb_yeni:adre
     bb=Etk; ilişki:=(e0 || e1) && s8_direkt!=0; bay:=seç(e0,1,0)|seç(e1,2,0); çv:=çev[0]|(çev[1]<<8);
     bb!=u64(0) iken {
         sq:=ilk_bit(i64(bb)); bb&=bb-u64(1);
-        t:=i64(g.tahta[sq]); eskiA:=u64_oku(Aes,sq);
-        yeni:=u64(0); eğer t!=0 { yeni=saldırı(tür(t),sq,g.dolu,renk(t)); }
-        u64_yaz(Ay,sq,yeni);
-        eğer !ilişki { sürdür; }
+        t:=i64(bayt_oku(tahta,sq)); eskiA:=u64_oku(Aes,sq);
         eğer (C&bit(sq))!=u64(0) {
-
+            yeni:=u64(0); eğer t!=0 { yeni=saldırı(tür(t),sq,g.dolu,renk(t)); }
+            u64_yaz(Ay,sq,yeni);
+            eğer !ilişki { sürdür; }
             eğer eski[sq]!=u8(0) { tr_liste_saldıran(a0,a1,bay,çv,adres(eski),sq,eskiA,eski_dolu); }
-            eğer t!=0 { tr_liste_saldıran(a0,a1,bay|4,çv,adres(g.tahta),sq,yeni,g.dolu); }
+            eğer t!=0 { tr_liste_saldıran(a0,a1,bay|4,çv,tahta,sq,yeni,g.dolu); }
         } yoksa {
-
-            T:=((eskiA&eski_dolu)^(yeni&g.dolu))|((eskiA|yeni)&C);
-            eğer T!=u64(0) { tr_liste_fark(a0,a1,bay,çv,adres(eski),adres(g.tahta),sq,eskiA&T&eski_dolu,yeni&T&g.dolu); }
+            kt:=tür(t);
+            eğer kt==1 || kt==2 || kt==6 || (eskiA&occ_diff)==u64(0) {
+                eğer !ilişki { sürdür; }
+                T:=eskiA&C;
+                eğer T!=u64(0) { tr_liste_fark(a0,a1,bay,çv,adres(eski),tahta,sq,T&eski_dolu,T&g.dolu); }
+            } yoksa {
+                yeni:=saldırı(kt,sq,g.dolu,renk(t));
+                u64_yaz(Ay,sq,yeni);
+                eğer !ilişki { sürdür; }
+                T:=((eskiA&eski_dolu)^(yeni&g.dolu))|((eskiA|yeni)&C);
+                eğer T!=u64(0) { tr_liste_fark(a0,a1,bay,çv,adres(eski),tahta,sq,eskiA&T&eski_dolu,yeni&T&g.dolu); }
+            }
         }
     }
     yinele(p:=0;p<2;p+=1) {
@@ -1218,13 +1973,156 @@ işlev s8_güncelle_toplu(dst:adres,src:adres,g:İz,önbellek:adres,bb_yeni:adre
     yinele(p:=0;p<2;p+=1) {
         eğer etkin[p]!=0 { sürdür; }
         a:=adres_ekle(dst,p*s8_BK); c:=s8_bağlam(i64(g.şah[p]),p);
-        s8_bakış_önbellek(a,adres(g.tahta),g.dolu,p,c,Ay,önbellek);
+        s8_bakış_önbellek(a,tahta,g.dolu,p,c,Ay,önbellek);
     }
 }
 
 yapı S8Yenileme { geçerli:i64; tahta:u8[64]; öz:i16[2080]; }
+yapı S8Yenileme1024 { tahta:u8[64]; öz:i16[1056]; geçerli:i64; dolgu:u8[56]; }
+işlev s8_bakış_önbellek_netv4(d:adres,tahta:adres,dolu:u64,p:i64,c:i64,A:adres,önbellek:adres) {
+    eğer önbellek==0 { s8_bakış_kur(d,tahta,dolu,p,c,A); dön 0; }
+    yuva:=p*32+(c>>3)*2+(c&1);
+    e:=gör(S8Yenileme1024,adres_ekle(önbellek,yuva*boyut(S8Yenileme1024))); acc:=adres(e.öz);
+    eğer !e.geçerli {
+        bellek_sıfırla(adres(e.tahta),64); bellek_sıfırla(acc,2112);
+        bellek_kopyala(acc,adres_ekle(ağ,s8_BIAS),2048); i32_yaz(acc,520,i32(c)); e.geçerli=1;
+    }
+    psq_ek:=yerel_dizi(u64,64); psq_çık:=yerel_dizi(u64,64); pe:=0; pc:=0;
+    tmp16:=yerel_dizi(i16,8); sıfır16:=yerel_dizi(i16,8); bellek_sıfırla(adres(sıfır16),16);
+    psqt_d:=adres_ekle(acc,2048); bk_t:=(c>>3)*768; çev:=(p*56)^(c&7); pt:=p*16;
+    yinele(w:=0;w<8;w+=1) {
+        ew:=u64_oku(adres(e.tahta),w); nw:=u64_oku(tahta,w);
+        eğer ew==nw { sürdür; }
+        u64_yaz(adres(e.tahta),w,nw);
+        fark:=ew^nw;
+        fark!=u64(0) iken {
+            b:=ilk_bit(i64(fark))>>3;
+            sh:=u64(b*8); fark&=~(u64(255)<<sh);
+            sq:=w*8+b;
+            eski:=i64((ew>>sh)&u64(255)); yeni:=i64((nw>>sh)&u64(255));
+            eğer eski!=0 {
+                f:=bk_t+tr_s_t[pt+eski]+(sq^çev);
+                rw:=adres_ekle(ağ,f*2048); öngetir(rw); öngetir(adres_ekle(rw,256));
+                eğer !s8_tek_hat { öngetir(adres_ekle(rw,64)); öngetir(adres_ekle(rw,128)); öngetir(adres_ekle(rw,192)); }
+                adres_yaz(adres(psq_çık),pc,rw); pc+=1;
+                vektör_çıkar_i16(adres(tmp16),adres(sıfır16),adres_ekle(ağ,s8_PSQT+f*16),8);
+                vektör_topla_i16_i32(psqt_d,psqt_d,adres(tmp16),8);
+            }
+            eğer yeni!=0 {
+                f:=bk_t+tr_s_t[pt+yeni]+(sq^çev);
+                rw:=adres_ekle(ağ,f*2048); öngetir(rw); öngetir(adres_ekle(rw,256));
+                eğer !s8_tek_hat { öngetir(adres_ekle(rw,64)); öngetir(adres_ekle(rw,128)); öngetir(adres_ekle(rw,192)); }
+                adres_yaz(adres(psq_ek),pe,rw); pe+=1;
+                vektör_topla_i16_i32(psqt_d,psqt_d,adres_ekle(ağ,s8_PSQT+f*16),8);
+            }
+        }
+    }
+    rel_ek:=yerel_dizi(u64,256);
+    rn:=tr_liste_bakış_ptr(adres(rel_ek),p,çev,tahta,dolu,A);
+    eğer pe!=0 || pc!=0 { satır_topla_çıkar_i16(acc,acc,1024,adres(psq_ek),pe,adres(psq_çık),pc); }
+    eğer rn!=0 {
+        bellek_kopyala(adres_ekle(d,256),adres_ekle(acc,256),1856);
+        satır_topla_çıkar_i8_i16(d,acc,128,adres(rel_ek),rn,adres(rel_ek),0);
+    } yoksa {
+        bellek_kopyala(d,acc,2112);
+    }
+}
+
+işlev s8_bakış_önbellek_netv5(d:adres,tahta:adres,dolu:u64,p:i64,c:i64,A:adres,önbellek:adres) {
+    eğer önbellek==0 { s8_bakış_kur(d,tahta,dolu,p,c,A); dön 0; }
+    kbs:=seç(s8_PSQ==12288,16,32);
+    yuva:=p*(s8_uzman*kbs*2)+(c>>3)*2+(c&1);
+    e:=gör(S8Yenileme1024,adres_ekle(önbellek,yuva*boyut(S8Yenileme1024))); acc:=adres(e.öz);
+    eğer !e.geçerli {
+        bellek_sıfırla(adres(e.tahta),64);
+        bellek_kopyala(acc,adres_ekle(ağ,s8_BIAS),2048); e.geçerli=1;
+    }
+    psq_ek:=yerel_dizi(u64,64); psq_çık:=yerel_dizi(u64,64); pe:=0; pc:=0;
+    bk_t:=(c>>3)*768; çev:=(p*56)^(c&7); pt:=p*16;
+    yinele(w:=0;w<8;w+=1) {
+        ew:=u64_oku(adres(e.tahta),w); nw:=u64_oku(tahta,w);
+        eğer ew==nw { sürdür; }
+        u64_yaz(adres(e.tahta),w,nw);
+        fark:=ew^nw;
+        fark!=u64(0) iken {
+            b:=ilk_bit(i64(fark))>>3;
+            sh:=u64(b*8); fark&=~(u64(255)<<sh);
+            sq:=w*8+b;
+            eski:=i64((ew>>sh)&u64(255)); yeni:=i64((nw>>sh)&u64(255));
+            eğer eski!=0 {
+                f:=bk_t+tr_s_t[pt+eski]+(sq^çev);
+                rw:=adres_ekle(ağ,f*1024); öngetir(rw); öngetir(adres_ekle(rw,128));
+                eğer !s8_tek_hat { öngetir(adres_ekle(rw,64)); öngetir(adres_ekle(rw,192)); }
+                adres_yaz(adres(psq_çık),pc,rw); pc+=1;
+            }
+            eğer yeni!=0 {
+                f:=bk_t+tr_s_t[pt+yeni]+(sq^çev);
+                rw:=adres_ekle(ağ,f*1024); öngetir(rw); öngetir(adres_ekle(rw,128));
+                eğer !s8_tek_hat { öngetir(adres_ekle(rw,64)); öngetir(adres_ekle(rw,192)); }
+                adres_yaz(adres(psq_ek),pe,rw); pe+=1;
+            }
+        }
+    }
+    rel_ek:=yerel_dizi(u64,256);
+    rn:=tr_liste_bakış_ptr(adres(rel_ek),p,çev,tahta,dolu,A);
+    eğer pe!=0 || pc!=0 { satır_topla_çıkar_i8_i16(acc,acc,1024,adres(psq_ek),pe,adres(psq_çık),pc); }
+    rk:=s8_RK;
+    eğer rn!=0 {
+        bellek_kopyala(adres_ekle(d,rk*2),adres_ekle(acc,rk*2),2048-rk*2);
+        satır_topla_çıkar_i8_i16(d,acc,rk,adres(rel_ek),rn,adres(rel_ek),0);
+    } yoksa {
+        bellek_kopyala(d,acc,2048);
+    }
+}
 işlev s8_bakış_önbellek(d:adres,tahta:adres,dolu:u64,p:i64,c:i64,A:adres,önbellek:adres) {
     eğer önbellek==0 { s8_bakış_kur(d,tahta,dolu,p,c,A); dön 0; }
+    eğer s8_netv4_hızlı { s8_bakış_önbellek_netv4(d,tahta,dolu,p,c,A,önbellek); dön 0; }
+    eğer s8_A<=1024 && s8_PSQ==12288 {
+        yuva:=p*32+(c>>3)*2+(c&1);
+        e:=gör(S8Yenileme1024,adres_ekle(önbellek,yuva*boyut(S8Yenileme1024))); acc:=adres(e.öz);
+        eğer !e.geçerli {
+            bellek_sıfırla(adres(e.tahta),64); bellek_sıfırla(acc,s8_BK);
+            bellek_kopyala(acc,adres_ekle(ağ,s8_BIAS),s8_AB); i32_yaz(acc,s8_PQ+8,i32(c)); e.geçerli=1;
+        }
+        psq_ek:=yerel_dizi(u64,64); psq_çık:=yerel_dizi(u64,64); pe:=0; pc:=0;
+        psqt_d:=adres_ekle(acc,s8_AB); bk_t:=(c>>3)*768; çev:=(p*56)^(c&7);
+        yinele(w:=0;w<8;w+=1) {
+            ew:=u64_oku(adres(e.tahta),w); nw:=u64_oku(tahta,w);
+            eğer ew==nw { sürdür; }
+            u64_yaz(adres(e.tahta),w,nw);
+            fark:=ew^nw;
+            fark!=u64(0) iken {
+                b:=ilk_bit(i64(fark))>>3;
+                sh:=u64(b*8); fark&=~(u64(255)<<sh);
+                sq:=w*8+b;
+                eski:=i64((ew>>sh)&u64(255)); yeni:=i64((nw>>sh)&u64(255));
+                eğer eski!=0 {
+                    f:=bk_t+((renk(eski)^p)*6+tür(eski)-1)*64+(sq^çev);
+                    rw:=adres_ekle(ağ,f*s8_AB); öngetir(rw); öngetir(adres_ekle(rw,256));
+                    adres_yaz(adres(psq_çık),pc,rw); pc+=1;
+                    vektör_topla_i32(psqt_d,psqt_d,adres_ekle(s8_psqt_eksi,f*32),8);
+                }
+                eğer yeni!=0 {
+                    f:=bk_t+((renk(yeni)^p)*6+tür(yeni)-1)*64+(sq^çev);
+                    rw:=adres_ekle(ağ,f*s8_AB); öngetir(rw); öngetir(adres_ekle(rw,256));
+                    adres_yaz(adres(psq_ek),pe,rw); pe+=1;
+                    vektör_topla_i16_i32(psqt_d,psqt_d,adres_ekle(ağ,s8_PSQT+f*16),8);
+                }
+            }
+        }
+        rel_ek:=yerel_dizi(u64,256);
+        rn:=tr_liste_bakış_ptr(adres(rel_ek),p,çev,tahta,dolu,A);
+        eğer pe!=0 || pc!=0 { satır_topla_çıkar_i16(acc,acc,s8_A,adres(psq_ek),pe,adres(psq_çık),pc); }
+        eğer rn!=0 {
+            rk_b:=s8_RK*2;
+            bellek_kopyala(adres_ekle(d,rk_b),adres_ekle(acc,rk_b),s8_BK-rk_b);
+            eğer s8_rel_bayt==1 { satır_topla_çıkar_i8_i16(d,acc,s8_RK,adres(rel_ek),rn,adres(rel_ek),0); }
+            yoksa { satır_topla_çıkar_i16(d,acc,s8_RK,adres(rel_ek),rn,adres(rel_ek),0); }
+        } yoksa {
+            bellek_kopyala(d,acc,s8_BK);
+        }
+        dön 0;
+    }
     yuva:=p*64+(c/8)*2+(c&7)/7;
     e:=gör(S8Yenileme,adres_ekle(önbellek,yuva*boyut(S8Yenileme))); acc:=adres(e.öz);
     eğer !e.geçerli {
@@ -1250,9 +2148,31 @@ işlev s8_bakış_önbellek(d:adres,tahta:adres,dolu:u64,p:i64,c:i64,A:adres,ön
         yoksa { satır_topla_çıkar_i16(d,d,s8_RK,adres(l.ek),l.ne,adres(l.çıkar),0); }
     }
 }
-işlev ağ_güncelle_arama(dst:adres,src:adres,g:İz,a:Arayıcı,bb:adres) {
-    eğer ağ_türü==2 && s8_toplu_etkin && s8_direkt && tr_da && g.adet!=0 { s8_güncelle_toplu(dst,src,g,a.yenileme,bb); }
-    yoksa { ağ_güncelle(dst,src,g); }
+genel s8_psqt_dar:i64=0;
+işlev s8_netv4_güncelle() {
+    s8_att_etkin=ağ_türü==2 && s8_toplu_etkin && s8_direkt && tr_da;
+    s8_netv4_hızlı=s8_att_etkin && !s8_hata && s8_A==1024 && s8_RK==128 && s8_rel_bayt==1 && s8_ft_bayt==2 && s8_uzman==1 && s8_yığın==8 && s8_psqt_sade==0 && s8_piyon_yapı==0 && s8_PSQ==12288 && s8_rel_süz==0 && s8_rakip_yalnız==0 && s8_psqt_dar!=0;
+    s8_netv4_değer=s8_netv4_hızlı && s8_hızlı_etkin && s8_asılı && !s8_gerilim && !s8_asılı2 && !s8_klasik && !s8_klasik2 && !s8_çapa && s8_L1==32 && s8_L2==16 && s8_ph==64 && s8_AX==1024;
+    s8_netv5_hızlı=s8_att_etkin && !s8_hata && s8_A==1024 && (s8_RK==128 || s8_RK==256) && s8_rel_bayt==1 && s8_ft_bayt==1 && s8_psqt_sade!=0 && (s8_yığın==8 || s8_yığın==32) && s8_rel_süz==0 && s8_rakip_yalnız==0 && s8_psqt_dar!=0;
+    s8_netv5_değer=s8_netv5_hızlı && s8_hızlı_etkin && s8_asılı && !s8_gerilim && !s8_asılı2 && !s8_klasik && !s8_klasik2 && !s8_çapa && s8_L1==32 && s8_L2==16 && s8_AX==1024;
+}
+işlev ağ_güncelle_yavaş(dst:adres,src:adres,g:İz,a:Arayıcı,tahta:adres,bb:adres) {
+    eğer s8_netv5_hızlı && bb!=0 && g.adet!=0 { s8_güncelle_netv5(dst,src,g,a.yenileme,tahta,bb); dön 0; }
+    eğer ağ_türü==2 && s8_toplu_etkin && s8_direkt && tr_da && g.adet!=0 && s8_ft_bayt==2 && s8_uzman<=1 && s8_psqt_sade==0 {
+        s8_güncelle_toplu(dst,src,g,a.yenileme,tahta,bb);
+    } yoksa { ağ_güncelle(dst,src,g,tahta); }
+}
+işlev ağ_güncelle_arama(dst:adres,src:adres,g:İz,a:Arayıcı,tahta:adres,bb:adres) {
+    eğer s8_netv4_hızlı && bb!=0 { s8_güncelle_netv4(dst,src,g,a.yenileme,tahta,bb); }
+    yoksa { ağ_güncelle_yavaş(dst,src,g,a,tahta,bb); }
+}
+işlev s8_sırala_i8(p:adres,h:i64) {
+    t:=yerel_dizi(i8,2048);
+    yinele(j:=0;j<s8_A;j+=1) {
+        o:=seç(j<h,j,seç(j<2*h,s8_H+j-h,seç(j<s8_H+h,h+j-2*h,j)));
+        t[j]=i8_oku(p,o);
+    }
+    bellek_kopyala(p,adres(t),s8_A);
 }
 
 işlev s8_çift(x:adres,a:adres) {
@@ -1271,7 +2191,7 @@ işlev s8_sırala(p:adres,h:i64) {
 }
 
 işlev s8_psq_hızlı(a:adres,b:adres,g:İz,p:i64,c:i64):i64 {
-    eğer g.adet>=2 && g.taş[0]!=u8(0) && g.yeni[0]==u8(0) && g.yeni[1]==g.taş[0] {
+    eğer s8_ft_bayt==2 && s8_psqt_sade==0 && g.adet>=2 && g.taş[0]!=u8(0) && g.yeni[0]==u8(0) && g.yeni[1]==g.taş[0] {
         fa:=kn_kimlik(i64(g.taş[0]),i64(g.kare[0]),p,c); fb:=kn_kimlik(i64(g.yeni[1]),i64(g.kare[1]),p,c);
         vektör_topla_çıkar_i16(a,b,adres_ekle(ağ,fb*s8_AB),adres_ekle(ağ,fa*s8_AB),s8_A);
         bellek_kopyala(adres_ekle(a,s8_AB),adres_ekle(b,s8_AB),64);
@@ -1511,41 +2431,69 @@ işlev s8_atla(k:Konum,G:adres,Y:adres,x:adres) {
         yinele(j:=0;j<16;j+=1) { bayt_yaz(x,s8_A+i*16+j,enaz(255,v[j])); }
     }
 }
+işlev s8_piyon_ekle_genel(d:adres,k:Konum,p:i64,çev:i64,pw:adres,pb:adres,l:adres) {
+    yinele(f:=0;f<6;f+=1) {
+        bb:=u64_oku(pw,f)&u64(0x00ffffffffffff00);
+        bb!=u64(0) iken {
+            s:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+            sq_p:=s^çev;
+            s8_rs(d,l,s8_HB5+(p*48+(sq_p-8))*6+f);
+        }
+        bb=u64_oku(pb,f)&u64(0x00ffffffffffff00);
+        bb!=u64(0) iken {
+            s:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+            sq_p:=s^çev;
+            s8_rs(d,l,s8_HB5+((1-p)*48+(sq_p-8))*6+f);
+        }
+    }
+}
 işlev s8_girdi(k:Konum,d:adres,x:adres,G:adres,X:adres,Y:adres) {
     tmp:=yerel_dizi(i16,2048); A:=yerel_dizi(u64,64);
+    pw:=yerel_dizi(u64,6); pb:=yerel_dizi(u64,6);
     Ap:=adres(A);
     eğer s8_direkt && !tr_da { tr_da_saldırılar(adres(k.tahta),dolu(k),Ap); }
     eğer s8_asılı || s8_asılı2 || s8_gerilim || s8_klasik || s8_klasik2 || s8_S>0 { s8_asılı_bul(k,G,X,Y,seç(s8_direkt && tr_da,adres_ekle(d,s8_TRO),0)); }
-    ek:=(s8_direkt!=0 && !tr_da) || s8_asılı!=0 || s8_asılı2!=0 || s8_klasik!=0 || s8_klasik2!=0;
+    eğer s8_piyon_yapı { s8_piyon_bayrakları(k.bit_tahtası[1],k.bit_tahtası[7],dolu(k),adres(pw),adres(pb)); }
+    ek:=(s8_direkt!=0 && !tr_da) || s8_asılı!=0 || s8_asılı2!=0 || s8_klasik!=0 || s8_klasik2!=0 || s8_piyon_yapı!=0;
 
     liste_yolu:=s8_rel_bayt==2 && s8_rel_hızlı!=0; rl:=yerel(S8İlişkiListesi);
     yinele(v:=0;v<2;v+=1) {
         p:=k.sıra^v; a:=adres_ekle(d,p*s8_BK);
         eğer ek && s8_ph>0 && (tr_da || !s8_direkt) {
 
-            h:=s8_ph; çev:=(p*56)^(i64(i32_oku(a,s8_PQ+8))&7);
+            h:=s8_ph; çev:=(p*56)^(i64(i32_oku(a,s8_ctx))&7);
             eğer liste_yolu {
                 rl.ne=0; s8_asılı_ekle(adres(tmp),adres(k.tahta),p,çev,G,X,adres(rl));
+                eğer s8_piyon_yapı { s8_piyon_ekle_genel(adres(tmp),k,p,çev,adres(pw),adres(pb),adres(rl)); }
                 satır_topla_çıkar_i16(adres(tmp),a,h*2,adres(rl.ek),rl.ne,adres(rl.ek),0);
             } yoksa {
                 bellek_kopyala(adres(tmp),a,h*4);
                 s8_asılı_ekle(adres(tmp),adres(k.tahta),p,çev,G,X,0);
+                eğer s8_piyon_yapı { s8_piyon_ekle_genel(adres(tmp),k,p,çev,adres(pw),adres(pb),0); }
             }
             xv:=adres_ekle(x,v*s8_H);
             çarp_kırp_i16_u8(xv,adres(tmp),adres_ekle(adres(tmp),h*2),h);
             çarp_kırp_i16_u8(adres_ekle(xv,h),adres_ekle(a,h*4),adres_ekle(a,(s8_H+h)*2),s8_H-h);
         } yoksa eğer ek {
             bellek_kopyala(adres(tmp),a,s8_AB);
-            çev:=(p*56)^(i64(i32_oku(a,s8_PQ+8))&7);
+            çev:=(p*56)^(i64(i32_oku(a,s8_ctx))&7);
             eğer s8_direkt && !tr_da { tr_da_bakış(adres(tmp),adres(k.tahta),dolu(k),p,çev,Ap); }
             eğer s8_asılı || s8_asılı2 || s8_klasik || s8_klasik2 { s8_asılı_ekle(adres(tmp),adres(k.tahta),p,çev,G,X,0); }
+            eğer s8_piyon_yapı { s8_piyon_ekle_genel(adres(tmp),k,p,çev,adres(pw),adres(pb),0); }
             s8_çift(adres_ekle(x,v*s8_H),adres(tmp));
         } yoksa {
             s8_çift(adres_ekle(x,v*s8_H),a);
         }
     }
 }
-işlev s8_kova(k:Konum):i64 { dön enaz(7,(bit_say(i64(dolu(k)))-1)/4); }
+işlev s8_kova(k:Konum):i64 {
+    pc:=enaz(7,(bit_say(i64(dolu(k)))-1)>>2);
+    eğer s8_yığın==32 {
+        o0:=k.sıra*6; o1:=(1-k.sıra)*6;
+        dön (seç(k.bit_tahtası[o0+5]!=u64(0),2,0)|seç(k.bit_tahtası[o1+5]!=u64(0),1,0))*8+pc;
+    }
+    dön pc;
+}
 
 işlev s8_baş_çift32_16(x:adres,h2:adres,bk:i64) {
     h1:=yerel_dizi(u8,64); z:=yerel_dizi(i32,32); indis:=yerel_dizi(u16,528);
@@ -1581,53 +2529,92 @@ işlev s8_baş(x:adres,h2:adres,bk:i64) {
 
 işlev s8_değeri_hızlı(k:Konum,d:adres,ölçek:i64):i64 {
     x:=yerel_dizi(u8,1024); indis:=yerel_dizi(u16,264); tmp:=yerel_dizi(i16,256);
-    ek_ptr:=yerel_dizi(u64,128); G:=yerel_dizi(u64,4);
+    ek_ptr0:=yerel_dizi(u64,128); ek_ptr1:=yerel_dizi(u64,128); G:=yerel_dizi(u64,4);
+    pw:=yerel_dizi(u64,6); pb:=yerel_dizi(u64,6);
     z:=yerel_dizi(i32,128); h1:=yerel_dizi(u8,256); h2:=yerel_dizi(u8,128);
     var_asılı:=0;
     eğer s8_asılı || s8_gerilim {
         s8_asılı_yalın(k,adres(G),adres_ekle(d,s8_TRO));
         var_asılı=(G[0]|G[1]|G[2]|G[3])!=u64(0);
     }
-    h:=s8_ph; H:=s8_H; tab:=adres(s8_indis_tablo); rel_taban:=adres_ekle(ağ,s8_REL); adım:=s8_RK*s8_rel_bayt;
-    adet:=0;
-    yinele(v:=0;v<2;v+=1) {
-        p:=k.sıra^v; a:=adres_ekle(d,p*s8_BK); xv:=adres_ekle(adres(x),v*H); g_taban:=(v*H)>>2;
-        eğer s8_asılı && var_asılı {
-            ne:=0; çev:=(p*56)^(i64(i32_oku(a,s8_PQ+8))&7);
-            yinele(j:=0;j<4;j+=1) {
-                bb:=G[j];
-                bb!=u64(0) iken {
-                    s:=ilk_bit(i64(bb)); bb&=bb-u64(1); t:=i64(k.tahta[s]);
-                    f:=s8_HB+(((renk(t)^p)*6+tür(t)-1)*64+(s^çev))*2+(j>>1);
-                    adres_yaz(adres(ek_ptr),ne,adres_ekle(rel_taban,f*adım)); ne+=1;
-                }
+    h:=s8_ph; H:=s8_H; tab:=adres(s8_indis_tablo);
+    p0:=k.sıra; p1:=1-p0;
+    a0:=adres_ekle(d,p0*s8_BK); a1:=adres_ekle(d,p1*s8_BK);
+    x0:=adres(x); x1:=adres_ekle(x0,H);
+    ne:=0;
+    adım:=s8_RK*s8_rel_bayt;
+    çev0:=(p0*56)^(i64(i32_oku(a0,s8_ctx))&7); çev1:=(p1*56)^(i64(i32_oku(a1,s8_ctx))&7);
+    iki_hat:=!s8_tek_hat && adım>64; dört_hat:=adım>128;
+    eğer s8_asılı && var_asılı {
+        hb_taban:=adres_ekle(ağ,s8_REL+s8_HB*adım);
+        yinele(j:=0;j<4;j+=1) {
+            bb:=G[j]; j2:=j>>1;
+            bb!=u64(0) iken {
+                s:=ilk_bit(i64(bb)); bb&=bb-u64(1); t:=i64(k.tahta[s]);
+                rt:=renk(t); kt:=tür(t)-1;
+                w0:=adres_ekle(hb_taban,((((rt^p0)*6+kt)*64+(s^çev0))*2+j2)*adım);
+                w1:=adres_ekle(hb_taban,((((rt^p1)*6+kt)*64+(s^çev1))*2+j2)*adım);
+                öngetir(w0); öngetir(w1);
+                eğer iki_hat { öngetir(adres_ekle(w0,64)); öngetir(adres_ekle(w1,64)); }
+                eğer dört_hat { öngetir(adres_ekle(w0,128)); öngetir(adres_ekle(w1,128)); }
+                adres_yaz(adres(ek_ptr0),ne,w0); adres_yaz(adres(ek_ptr1),ne,w1); ne+=1;
             }
-            eğer s8_rel_bayt==1 && !T_ÖNPAKET_AVX2 {
-                adet+=satır_çarp_kırp_indis4_i8_i16_u8(xv,a,h,adres_ekle(adres(indis),adet*2),tab,g_taban,adres(ek_ptr),ne);
-            } yoksa {
-                eğer s8_rel_bayt==2 { satır_topla_çıkar_i16(adres(tmp),a,h*2,adres(ek_ptr),ne,adres(ek_ptr),0); }
-                yoksa { satır_topla_çıkar_i8_i16(adres(tmp),a,h*2,adres(ek_ptr),ne,adres(ek_ptr),0); }
-                eğer T_ÖNPAKET_AVX2 { çarp_kırp_i16_u8(xv,adres(tmp),adres_ekle(adres(tmp),h*2),h); }
-                yoksa { adet+=çarp_kırp_indis4_i16_u8(xv,adres(tmp),adres_ekle(adres(tmp),h*2),h,adres_ekle(adres(indis),adet*2),tab,g_taban); }
-            }
-        } yoksa {
-            eğer T_ÖNPAKET_AVX2 { çarp_kırp_i16_u8(xv,a,adres_ekle(a,h*2),h); }
-            yoksa { adet+=çarp_kırp_indis4_i16_u8(xv,a,adres_ekle(a,h*2),h,adres_ekle(adres(indis),adet*2),tab,g_taban); }
         }
-        eğer T_ÖNPAKET_AVX2 { çarp_kırp_i16_u8(adres_ekle(xv,h),adres_ekle(a,h*4),adres_ekle(a,(H+h)*2),H-h); }
-        yoksa { adet+=çarp_kırp_indis4_i16_u8(adres_ekle(xv,h),adres_ekle(a,h*4),adres_ekle(a,(H+h)*2),H-h,adres_ekle(adres(indis),adet*2),tab,g_taban+(h>>2)); }
     }
-    eğer T_ÖNPAKET_AVX2 { adet=indis4_u8(adres(x),s8_AX,adres(indis),tab); }
+    eğer s8_piyon_yapı {
+        s8_piyon_bayrakları(k.bit_tahtası[1],k.bit_tahtası[7],dolu(k),adres(pw),adres(pb));
+        hb5_taban:=adres_ekle(ağ,s8_REL+s8_HB5*adım);
+        yinele(f:=0;f<6;f+=1) {
+            bb:=pw[f]&u64(0x00ffffffffffff00);
+            bb!=u64(0) iken {
+                s:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+                w0:=adres_ekle(hb5_taban,((p0*48+((s^çev0)-8))*6+f)*adım);
+                w1:=adres_ekle(hb5_taban,((p1*48+((s^çev1)-8))*6+f)*adım);
+                öngetir(w0); öngetir(w1);
+                eğer iki_hat { öngetir(adres_ekle(w0,64)); öngetir(adres_ekle(w1,64)); }
+                eğer dört_hat { öngetir(adres_ekle(w0,128)); öngetir(adres_ekle(w1,128)); }
+                adres_yaz(adres(ek_ptr0),ne,w0); adres_yaz(adres(ek_ptr1),ne,w1); ne+=1;
+            }
+            bb=pb[f]&u64(0x00ffffffffffff00);
+            bb!=u64(0) iken {
+                s:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+                w0:=adres_ekle(hb5_taban,((p1*48+((s^çev0)-8))*6+f)*adım);
+                w1:=adres_ekle(hb5_taban,((p0*48+((s^çev1)-8))*6+f)*adım);
+                öngetir(w0); öngetir(w1);
+                eğer iki_hat { öngetir(adres_ekle(w0,64)); öngetir(adres_ekle(w1,64)); }
+                eğer dört_hat { öngetir(adres_ekle(w0,128)); öngetir(adres_ekle(w1,128)); }
+                adres_yaz(adres(ek_ptr0),ne,w0); adres_yaz(adres(ek_ptr1),ne,w1); ne+=1;
+            }
+        }
+    }
+    adet:=0;
+
+    adet=çarp_kırp_indis4_i16_u8(adres_ekle(x0,h),adres_ekle(a0,h*4),adres_ekle(a0,(H+h)*2),H-h,adres(indis),tab,h>>2);
+    adet+=çarp_kırp_indis4_i16_u8(adres_ekle(x1,h),adres_ekle(a1,h*4),adres_ekle(a1,(H+h)*2),H-h,adres_ekle(adres(indis),adet*2),tab,(H+h)>>2);
+    eğer ne!=0 {
+        eğer s8_rel_bayt==1 {
+            adet+=satır_çarp_kırp_indis4_i8_i16_u8(x0,a0,h,adres_ekle(adres(indis),adet*2),tab,0,adres(ek_ptr0),ne);
+            adet+=satır_çarp_kırp_indis4_i8_i16_u8(x1,a1,h,adres_ekle(adres(indis),adet*2),tab,H>>2,adres(ek_ptr1),ne);
+        } yoksa {
+            satır_topla_çıkar_i16(adres(tmp),a0,h*2,adres(ek_ptr0),ne,adres(ek_ptr0),0);
+            adet+=çarp_kırp_indis4_i16_u8(x0,adres(tmp),adres_ekle(adres(tmp),h*2),h,adres_ekle(adres(indis),adet*2),tab,0);
+            satır_topla_çıkar_i16(adres(tmp),a1,h*2,adres(ek_ptr1),ne,adres(ek_ptr1),0);
+            adet+=çarp_kırp_indis4_i16_u8(x1,adres(tmp),adres_ekle(adres(tmp),h*2),h,adres_ekle(adres(indis),adet*2),tab,H>>2);
+        }
+    } yoksa {
+        adet+=çarp_kırp_indis4_i16_u8(x0,a0,adres_ekle(a0,h*2),h,adres_ekle(adres(indis),adet*2),tab,0);
+        adet+=çarp_kırp_indis4_i16_u8(x1,a1,adres_ekle(a1,h*2),h,adres_ekle(adres(indis),adet*2),tab,H>>2);
+    }
     bk:=s8_kova(k);
     eğer s8_gerilim { bk=enaz(3,(bit_say(i64(dolu(k)))-1)/8)*2+seç((G[1-k.sıra]|G[3-k.sıra])!=u64(0),1,0); }
     eğer T_ÖNPAKET_AVX2 && s8_çift_etkin {
-        seyrek_karma_indis_u8_i8_i32(adres(z),adres(x),adres_ekle(adres(s8_karma_ptr),bk*s8_AX*2),adres_ekle(ağ,s8_B1+bk*128),s8_AX,32,adres(indis),adet);
+        seyrek_karma_indis_u8_i8_i32(adres(z),x0,adres_ekle(adres(s8_karma_ptr),bk*s8_AX*2),adres_ekle(ağ,s8_B1+bk*128),s8_AX,32,adres(indis),adet);
         kırp_çift_i32_u8(adres(h1),adres(z),32,6);
         yoğun_çift_u8_i16_i32(adres(z),adres(h1),adres_ekle(adres(s8_w2ç),bk*2048),adres_ekle(ağ,s8_B2+bk*64),64,16);
         kırp_çift_i32_u8(adres(h2),adres(z),16,6);
     } yoksa {
         g2:=2*s8_L1;
-        seyrek_blok_indis_u8_i8_i32(adres(z),adres(x),adres_ekle(adres(s8_w1g),bk*s8_L1*s8_AX),adres_ekle(ağ,s8_B1+bk*s8_L1*4),s8_AX,s8_L1,adres(indis),adet);
+        seyrek_blok_indis_u8_i8_i32(adres(z),x0,adres_ekle(adres(s8_w1g),bk*s8_L1*s8_AX),adres_ekle(ağ,s8_B1+bk*s8_L1*4),s8_AX,s8_L1,adres(indis),adet);
         kırp_çift_i32_u8(adres(h1),adres(z),s8_L1,6);
         eğer kn_blok_etkin {
             yoğun_blok_u8_i8_i32(adres(z),adres(h1),adres_ekle(adres(s8_w2p),bk*s8_L2*g2),adres_ekle(adres(s8_b2p),bk*s8_L2*4),g2,s8_L2);
@@ -1636,9 +2623,8 @@ işlev s8_değeri_hızlı(k:Konum,d:adres,ölçek:i64):i64 {
             kn_baş(adres(h2),adres(h1),adres_ekle(ağ,s8_W2+bk*s8_L2*g2),adres_ekle(ağ,s8_B2+bk*s8_L2*4),g2,s8_L2);
         }
     }
-    a0:=adres_ekle(d,k.sıra*s8_BK); b0:=adres_ekle(d,(1-k.sıra)*s8_BK);
     zv:=i64(nokta_u8_i8_i32(adres(h2),adres_ekle(ağ,s8_WO+bk*2*s8_L2),2*s8_L2))+i64(i32_oku(adres_ekle(ağ,s8_BO),bk))+
-        32*(i64(i32_oku(a0,s8_PQ+bk))-i64(i32_oku(b0,s8_PQ+bk)));
+        32*(i64(i32_oku(a0,s8_PQ+bk))-i64(i32_oku(a1,s8_PQ+bk)));
     eğer s8_hata { i32_yaz(d,s8_PQ+12,i32(i64(nokta_u8_i8_i32(adres(h2),adres_ekle(ağ,s8_WE+bk*2*s8_L2),2*s8_L2))+i64(i32_oku(adres_ekle(ağ,s8_BE),bk)))); }
     cp:=zv*ölçek/(255*64);
     dön enaz(24000,ençok(-24000,cp));
@@ -1668,17 +2654,15 @@ işlev s8_değeri_geniş(k:Konum,d:adres,ölçek:i64):i64 {
                 }
             }
 
-            eğer s8_rel_bayt==1 && !T_ÖNPAKET_AVX2 {
+            eğer s8_rel_bayt==1 {
                 adet+=satır_çarp_kırp_indis4_i8_i16_u8(xv,a,H,adres_ekle(adres(indis),adet*2),tab,g_taban,adres(ek_ptr),ne); sürdür;
             }
             eğer s8_rel_bayt==2 { satır_topla_çıkar_i16(adres(tmp),a,s8_A,adres(ek_ptr),ne,adres(ek_ptr),0); }
             yoksa { satır_topla_çıkar_i8_i16(adres(tmp),a,s8_A,adres(ek_ptr),ne,adres(ek_ptr),0); }
             kay=adres(tmp);
         }
-        eğer T_ÖNPAKET_AVX2 { çarp_kırp_i16_u8(xv,kay,adres_ekle(kay,s8_A),H); }
-        yoksa { adet+=çarp_kırp_indis4_i16_u8(xv,kay,adres_ekle(kay,s8_A),H,adres_ekle(adres(indis),adet*2),tab,g_taban); }
+        adet+=çarp_kırp_indis4_i16_u8(xv,kay,adres_ekle(kay,s8_A),H,adres_ekle(adres(indis),adet*2),tab,g_taban);
     }
-    eğer T_ÖNPAKET_AVX2 { adet=indis4_u8(adres(x),s8_AX,adres(indis),tab); }
     bk:=s8_kova(k);
     eğer s8_gerilim { bk=enaz(3,(bit_say(i64(dolu(k)))-1)/8)*2+seç((G[1-k.sıra]|G[3-k.sıra])!=u64(0),1,0); }
     eğer T_ÖNPAKET_AVX2 && s8_çift_etkin {
@@ -1734,26 +2718,51 @@ işlev s8_değeri_ölçekli(k:Konum,d:adres,ölçek:i64):i64 {
 }
 işlev s8_değeri(k:Konum,d:adres):i64 { dön s8_değeri_ölçekli(k,d,400); }
 işlev s8_adresler(h:adres) {
-    s8_çapa=seç(u32_oku(h,2)==u32(2),1,0);
-    s8_R=i64(u32_oku(h,10)); bay:=i64(u32_oku(h,11)); s8_relset=bay&255; s8_hata=(bay>>8)&1; s8_rel_süz=(bay>>10)&3; s8_direkt=s8_relset&1; s8_asılı=(s8_relset>>1)&1; s8_gerilim=(s8_relset>>4)&1; s8_asılı2=(s8_relset>>3)&1; s8_klasik=(s8_relset>>5)&1; s8_klasik2=(s8_relset>>6)&1; s8_rakip_yalnız=(s8_relset>>7)&1;
-    s8_A=i64(u32_oku(h,5)); s8_AB=2*s8_A; s8_H=s8_A/2; s8_BK=s8_AB+64; s8_PQ=s8_H; s8_TRO=2*s8_BK;
+    sür:=i64(u32_oku(h,2));
+    s8_çapa=seç(sür==2,1,0);
+    s8_R=i64(u32_oku(h,10)); bay:=i64(u32_oku(h,11)); s8_relset=bay&255; s8_hata=(bay>>8)&1; s8_rel_süz=(bay>>10)&3;
+    s8_direkt=s8_relset&1; s8_asılı=(s8_relset>>1)&1; s8_piyon_yapı=(s8_relset>>2)&1; s8_gerilim=(s8_relset>>4)&1;
+    s8_asılı2=(s8_relset>>3)&1; s8_klasik=(s8_relset>>5)&1; s8_klasik2=(s8_relset>>6)&1; s8_rakip_yalnız=(s8_relset>>7)&1;
+    s8_ft_bayt=seç((bay&4096)!=0,1,2);
+    s8_psqt_sade=seç((bay&8192)!=0,1,0);
+    s8_yığın=i64(u32_oku(h,6));
+    eğer sür==3 {
+        uw:=i64(u32_oku(h,14));
+        s8_uzman=seç((uw&255)==0,1,uw&255);
+        s8_uzman_yön=(uw>>8)&255;
+    } yoksa {
+        s8_uzman=1; s8_uzman_yön=0;
+    }
+    s8_A=i64(u32_oku(h,5)); s8_AB=2*s8_A; s8_H=s8_A/2;
+    s8_BK=s8_AB+seç(s8_yığın==32,192,64); s8_PQ=s8_H; s8_ctx=s8_PQ+seç(s8_yığın==32,32,8); s8_TRO=2*s8_BK;
     s8_L1=i64(u32_oku(h,7));
     s8_RK=seç(((bay>>16)&255)==0,s8_A,((bay>>16)&255)*16); s8_S=((bay>>24)&255)*8; s8_AX=s8_A+s8_S;
     s8_rel_bayt=seç((bay&512)!=0,1,2);
     s8_PSQ=i64(u32_oku(h,9));
-    o:=s8_PSQ*s8_AB; s8_REL=o; o+=s8_R*s8_RK*s8_rel_bayt; s8_BIAS=o; o+=s8_AB; s8_PSQT=o; o+=s8_PSQ*16;
+    psq_toplam:=s8_uzman*s8_PSQ;
+    psqt_satır:=seç(s8_psqt_sade!=0,768,psq_toplam);
+    o:=psq_toplam*s8_A*s8_ft_bayt; s8_REL=o; o+=s8_R*s8_RK*s8_rel_bayt; s8_BIAS=o; o+=s8_AB; s8_PSQT=o; o+=psqt_satır*s8_yığın*2;
     s8_L2=i64(u32_oku(h,8));
-    s8_W1=o; o+=8*s8_L1*s8_AX; s8_B1=o; o+=8*s8_L1*4; s8_W2=o; o+=8*s8_L2*2*s8_L1; s8_B2=o; o+=8*s8_L2*4;
-    s8_WO=o; o+=8*2*s8_L2; s8_BO=o; o+=8*4;
-    eğer s8_hata { s8_WE=o; o+=8*2*s8_L2; s8_BE=o; o+=8*4; }
+    s8_W1=o; o+=s8_yığın*s8_L1*s8_AX; s8_B1=o; o+=s8_yığın*s8_L1*4; s8_W2=o; o+=s8_yığın*s8_L2*2*s8_L1; s8_B2=o; o+=s8_yığın*s8_L2*4;
+    s8_WO=o; o+=s8_yığın*2*s8_L2; s8_BO=o; o+=s8_yığın*4;
+    eğer s8_hata { s8_WE=o; o+=s8_yığın*2*s8_L2; s8_BE=o; o+=s8_yığın*4; }
     s8_BAYT=o;
 }
 işlev s8_başlık_denetle(h:adres):i64 {
-    eğer (u32_oku(h,2)!=u32(1) && u32_oku(h,2)!=u32(2)) || u32_oku(h,3)>u32(1) || (u32_oku(h,5)!=u32(256) && u32_oku(h,5)!=u32(384) && u32_oku(h,5)!=u32(512) && u32_oku(h,5)!=u32(768) && u32_oku(h,5)!=u32(1024) && u32_oku(h,5)!=u32(1536) && u32_oku(h,5)!=u32(2048) && !(u32_oku(h,2)==u32(2) && (u32_oku(h,5)==u32(832) || u32_oku(h,5)==u32(896)))) || u32_oku(h,6)!=u32(8) ||
-          (u32_oku(h,7)!=u32(16) && u32_oku(h,7)!=u32(32) && u32_oku(h,7)!=u32(64) && u32_oku(h,7)!=u32(128)) || (u32_oku(h,8)!=u32(16) && u32_oku(h,8)!=u32(32) && u32_oku(h,8)!=u32(64)) || (u32_oku(h,9)!=u32(12288) && u32_oku(h,9)!=u32(24576)) || u64_oku(h,7)!=u64(0) {
+    sür:=u32_oku(h,2);
+    yığ:=u32_oku(h,6);
+    yığ_ok:=(yığ==u32(8)) || (sür==u32(3) && yığ==u32(32));
+    kuyruk_ok:=seç(sür==u32(3),u32_oku(h,15)==u32(0),u64_oku(h,7)==u64(0));
+    eğer (sür!=u32(1) && sür!=u32(2) && sür!=u32(3)) || u32_oku(h,3)>u32(1) || (u32_oku(h,5)!=u32(256) && u32_oku(h,5)!=u32(384) && u32_oku(h,5)!=u32(512) && u32_oku(h,5)!=u32(768) && u32_oku(h,5)!=u32(1024) && u32_oku(h,5)!=u32(1536) && u32_oku(h,5)!=u32(2048) && !(sür==u32(2) && (u32_oku(h,5)==u32(832) || u32_oku(h,5)==u32(896)))) || !yığ_ok ||
+          (u32_oku(h,7)!=u32(16) && u32_oku(h,7)!=u32(32) && u32_oku(h,7)!=u32(64) && u32_oku(h,7)!=u32(128)) || (u32_oku(h,8)!=u32(16) && u32_oku(h,8)!=u32(32) && u32_oku(h,8)!=u32(64)) || (u32_oku(h,9)!=u32(12288) && u32_oku(h,9)!=u32(24576)) || !kuyruk_ok {
         hata("TNN-S8 mimari basligi gecersiz"); dön -1;
     }
     s8_adresler(h);
+    eğer s8_uzman!=1 && s8_uzman!=6 { hata("TNN-S9: uzman sayisi 1 veya 6 olmali"); dön -1; }
+    eğer s8_uzman>1 && s8_uzman_yön!=1 { hata("TNN-S9: bilinmeyen uzman yonlendirme kipi"); dön -1; }
+    eğer s8_yığın==32 && (s8_L1*s8_AX>65536 || s8_L1>32 || s8_L2>16 || s8_gerilim!=0 || s8_hata!=0) {
+        hata("TNN-S9: 32 yigin yalniz A<=1024, L1<=32, L2<=16 icin desteklenir"); dön -1;
+    }
 
     eğer s8_S!=0 && s8_S!=32 { hata("TNN-S8: klasik giris uzunlugu 0 veya 32 olmali"); dön -1; }
     eğer s8_RK>s8_A { hata("TNN-S8: iliski genisligi govdeyi asamaz"); dön -1; }
@@ -1765,7 +2774,8 @@ işlev s8_başlık_denetle(h:adres):i64 {
     s8_HB2=s8_HB+seç(s8_asılı!=0,1536,0);
     s8_HB3=s8_HB2+seç(s8_asılı2!=0,3072,0); s8_geçer_kur();
     s8_HB4=s8_HB3+seç(s8_klasik!=0,288,0);
-    eğer (s8_relset&~251)!=0 || s8_R!=s8_HB4+seç(s8_klasik2!=0,152,0) { hata("TNN-S8: relset 0..3 (dogrudan iliski, tehdit durumu) desteklenir"); dön -1; }
+    s8_HB5=s8_HB4+seç(s8_klasik2!=0,152,0);
+    eğer (s8_relset&~255)!=0 || s8_R!=s8_HB5+seç(s8_piyon_yapı!=0,576,0) { hata("TNN-S8: relset gecersiz veya iliski sayisi uyusmuyor"); dön -1; }
     eğer i64(u32_oku(h,4))!=s8_BAYT { hata("TNN-S8 govde uzunlugu baslikla uyusmuyor"); dön -1; }
     deneme:=i64(u32_oku(h,3));
     eğer deneme && !deneme_izni { hata("egitilmemis deneme agi icin AllowTestNet=true gerekli"); dön -1; }
@@ -1808,6 +2818,79 @@ tablo s8_avx2_rel_pi:u8[64]={
     52,37,43,54,20,53,30,16,32,10,11,2,58,42,24,22,
     8,35,12,63,4,46,15,36,49,56,33,59,61,57,55,17
 };
+
+tablo s8_netv4_psq_pi:u16[448]={
+    337,435,134,261,86,203,130,253,66,427,490,355,84,104,511,304,
+    127,107,417,105,408,236,449,313,211,457,79,73,108,447,71,218,
+    469,367,378,303,234,372,471,394,443,135,380,162,310,215,259,381,
+    486,301,316,230,406,360,450,124,437,140,171,195,460,265,274,149,
+    374,423,78,334,350,295,500,273,146,436,456,137,243,192,202,222,
+    212,229,496,213,453,477,153,255,365,183,281,112,324,318,390,463,
+    401,376,207,322,332,251,87,258,160,495,438,476,362,510,157,128,
+    409,119,172,429,254,389,314,352,250,226,76,185,115,228,330,165,
+    155,85,184,148,338,307,361,260,315,271,305,101,349,237,109,238,
+    375,340,224,220,321,285,432,161,379,126,77,483,239,507,266,497,
+    331,354,452,136,196,245,404,111,481,223,122,505,182,308,275,419,
+    502,91,235,170,75,114,506,416,430,167,461,139,468,339,117,257,
+    169,300,278,152,145,292,194,458,369,208,377,143,225,347,116,106,
+    312,193,434,89,110,345,283,173,387,176,411,348,288,221,214,328,
+    264,272,267,319,163,159,142,462,482,154,188,205,99,296,82,113,
+    385,364,508,445,178,289,351,74,431,206,407,279,217,363,141,342,
+    487,382,241,64,509,97,455,472,294,210,83,358,248,240,493,227,
+    201,156,441,393,420,100,247,125,198,268,298,391,204,68,317,118,
+    94,189,231,262,503,252,336,484,467,383,197,414,98,276,320,346,
+    309,424,444,284,306,405,451,291,290,428,439,425,327,120,329,397,
+    368,501,464,466,81,418,311,489,88,398,103,232,474,403,174,421,
+    242,299,335,412,181,166,371,470,366,95,353,344,263,282,93,123,
+    395,199,286,209,448,440,164,144,491,69,492,216,96,158,325,150,
+    186,504,333,287,413,388,168,92,280,233,175,396,498,70,384,133,
+    373,191,67,341,446,72,494,402,129,249,459,480,465,326,138,454,
+    180,499,426,302,356,370,488,293,400,410,256,102,473,475,65,177,
+    392,190,343,187,479,151,90,323,399,132,478,277,386,297,433,359,
+    200,131,246,179,269,485,147,121,357,415,442,244,422,270,219,80
+};
+tablo s8_netv4_rel_pi:u8[64]={
+    51,42,12,46,30,39,16,40,10,50,15,23,24,11,55,21,
+    3,58,33,4,25,1,20,19,47,5,0,28,14,2,44,62,
+    48,63,56,53,37,49,60,36,54,34,35,26,8,7,31,13,
+    43,29,59,27,6,45,61,18,22,41,57,9,38,17,32,52
+};
+tablo s8_netv5_rel_pi:u16[128]={
+    89,60,124,39,78,80,20,66,87,51,92,32,8,119,104,79,
+    38,108,86,116,15,22,126,0,65,14,75,69,18,59,3,54,
+    99,5,41,19,62,115,105,83,106,37,9,112,16,107,44,68,
+    123,100,29,94,117,84,125,73,57,77,35,61,95,6,91,13,
+    33,55,98,63,103,27,4,110,56,111,45,46,23,7,11,118,
+    71,17,122,72,97,113,53,10,42,52,109,28,121,50,114,1,
+    2,67,81,43,127,58,76,85,74,31,101,24,120,82,34,49,
+    93,90,12,70,40,25,30,36,96,102,48,21,64,47,88,26
+};
+tablo s8_netv5_psq_pi:u16[384]={
+    268,407,205,396,270,217,256,224,133,441,286,213,190,335,246,300,
+    325,169,305,455,392,128,254,344,425,378,337,301,427,168,452,279,
+    285,414,368,469,327,292,430,321,216,436,155,145,140,426,462,141,
+    434,483,260,493,287,484,401,143,282,202,236,200,225,460,142,322,
+    201,454,481,308,437,383,243,358,363,361,252,148,400,167,244,131,
+    446,329,150,195,188,162,226,507,498,313,163,333,447,374,309,375,
+    486,277,208,174,265,134,139,158,177,269,419,234,219,387,458,362,
+    222,457,382,266,294,263,186,189,450,211,153,495,509,284,421,187,
+    339,232,384,197,132,473,278,415,372,410,380,416,227,237,295,420,
+    402,179,417,359,304,395,453,220,332,468,501,160,159,253,166,334,
+    429,311,366,433,323,411,184,156,397,194,164,424,293,510,471,135,
+    404,355,233,467,488,242,393,478,376,296,365,511,239,249,275,418,
+    326,185,144,464,336,264,497,506,319,354,466,235,152,146,273,231,
+    504,320,316,500,435,147,267,214,442,448,331,255,289,259,229,138,
+    432,409,391,394,439,206,338,369,262,406,474,210,315,172,196,459,
+    178,487,180,245,175,357,250,385,274,443,503,314,218,345,248,350,
+    364,371,456,499,491,306,353,399,215,508,388,423,280,312,373,317,
+    476,490,204,485,221,228,183,192,291,129,403,472,288,154,465,251,
+    191,422,151,343,310,386,207,136,449,398,412,157,261,438,390,413,
+    299,165,223,502,318,389,347,170,258,381,470,370,351,290,496,330,
+    349,352,271,444,257,475,230,307,130,408,182,203,276,149,428,479,
+    303,283,198,281,405,199,247,302,298,181,489,445,272,482,341,328,
+    193,451,494,492,440,297,346,171,477,367,161,377,461,173,379,505,
+    340,348,431,241,240,176,356,212,324,480,209,137,238,463,342,360
+};
 işlev s8_kanal_düzenle(parmakizi:u64) {
     eğer s8_ph<=0 && !s8_geniş { dön 0; }
     say:=yerel_dizi(i64,1024); pi:=yerel_dizi(i64,1024);
@@ -1815,6 +2898,12 @@ işlev s8_kanal_düzenle(parmakizi:u64) {
     eğer parmakizi==u64(0x846eeeec37a8e4bb) && s8_A==1024 && s8_L1==32 && s8_L2==16 && s8_ph==64 && s8_AX==1024 {
         yinele(j:=64;j<512;j+=1) { pi[j]=i64(s8_avx2_model_pi[j-64]); }
         eğer s8_RK==128 && s8_rel_bayt==2 { yinele(j:=0;j<64;j+=1) { pi[j]=i64(s8_avx2_rel_pi[j]); } }
+    } yoksa eğer parmakizi==u64(0x75ea7a64c9ac19a5) && s8_A==1024 && s8_L1==32 && s8_L2==16 && s8_ph==128 && s8_AX==1024 {
+        yinele(j:=128;j<512;j+=1) { pi[j]=i64(s8_netv5_psq_pi[j-128]); }
+        eğer s8_RK==256 && s8_rel_bayt==1 { yinele(j:=0;j<128;j+=1) { pi[j]=i64(s8_netv5_rel_pi[j]); } }
+    } yoksa eğer parmakizi==u64(0x03a87d197ada0d66) && s8_A==1024 && s8_L1==32 && s8_L2==16 && s8_ph==64 && s8_AX==1024 {
+        yinele(j:=64;j<512;j+=1) { pi[j]=i64(s8_netv4_psq_pi[j-64]); }
+        eğer s8_RK==128 && s8_rel_bayt==1 { yinele(j:=0;j<64;j+=1) { pi[j]=i64(s8_netv4_rel_pi[j]); } }
     } yoksa {
         bellek_sıfırla(adres(say),8192);
         k:=yerel(Konum); l:=yerel(Hamleler); g:=yerel(İz);
@@ -1837,14 +2926,34 @@ işlev s8_kanal_düzenle(parmakizi:u64) {
             pi[i]=v;
         }
     }
-    tmp:=yerel_dizi(i16,2048);
-    yinele(f:=0;f<=s8_PSQ;f+=1) {
-        p:=adres_ekle(ağ,seç(f==s8_PSQ,s8_BIAS,f*s8_AB));
+    tmp:=yerel_dizi(i16,2048); b8f:=yerel_dizi(i8,2048);
+    psq_toplam:=s8_uzman*s8_PSQ;
+    eğer s8_ft_bayt==1 {
+        yinele(f:=0;f<psq_toplam;f+=1) {
+            p:=adres_ekle(ağ,f*s8_A);
+            bellek_kopyala(adres(b8f),p,s8_A);
+            yinele(j:=0;j<s8_ph;j+=1) { i8_yaz(p,j,b8f[pi[j]]); i8_yaz(p,j+s8_ph,b8f[pi[j]+s8_ph]); }
+            yinele(j:=s8_ph;j<s8_H;j+=1) {
+                i8_yaz(p,j+s8_ph,b8f[pi[j]+s8_ph]);
+                i8_yaz(p,j+s8_H,b8f[pi[j]+s8_H]);
+            }
+        }
+        p:=adres_ekle(ağ,s8_BIAS);
         bellek_kopyala(adres(tmp),p,s8_AB);
         yinele(j:=0;j<s8_ph;j+=1) { i16_yaz(p,j,tmp[pi[j]]); i16_yaz(p,j+s8_ph,tmp[pi[j]+s8_ph]); }
         yinele(j:=s8_ph;j<s8_H;j+=1) {
             i16_yaz(p,j+s8_ph,tmp[pi[j]+s8_ph]);
             i16_yaz(p,j+s8_H,tmp[pi[j]+s8_H]);
+        }
+    } yoksa {
+        yinele(f:=0;f<=psq_toplam;f+=1) {
+            p:=adres_ekle(ağ,seç(f==psq_toplam,s8_BIAS,f*s8_AB));
+            bellek_kopyala(adres(tmp),p,s8_AB);
+            yinele(j:=0;j<s8_ph;j+=1) { i16_yaz(p,j,tmp[pi[j]]); i16_yaz(p,j+s8_ph,tmp[pi[j]+s8_ph]); }
+            yinele(j:=s8_ph;j<s8_H;j+=1) {
+                i16_yaz(p,j+s8_ph,tmp[pi[j]+s8_ph]);
+                i16_yaz(p,j+s8_H,tmp[pi[j]+s8_H]);
+            }
         }
     }
 
@@ -1875,14 +2984,13 @@ işlev s8_kanal_düzenle(parmakizi:u64) {
         }
     }
     w:=yerel_dizi(i8,4096);
-    yinele(r:=0;r<8*s8_L1;r+=1) {
+    yinele(r:=0;r<s8_yığın*s8_L1;r+=1) {
         p:=adres_ekle(ağ,s8_W1+r*s8_AX); bellek_kopyala(adres(w),p,s8_AX);
         yinele(j:=0;j<s8_H;j+=1) {
             i8_yaz(p,j,w[pi[j]]); i8_yaz(p,j+s8_H,w[pi[j]+s8_H]);
         }
     }
 }
-
 yapı S8Tanım {
     R:i64; relset:i64; hata:i64; rel_süz:i64;
     direkt:i64; asılı:i64; gerilim:i64; asılı2:i64;
@@ -1894,6 +3002,8 @@ yapı S8Tanım {
     B1:i64; W2:i64; B2:i64; WO:i64;
     BO:i64; WE:i64; BE:i64; BAYT:i64;
     HB:i64; HB2:i64; HB3:i64; HB4:i64; çapa:i64;
+    uzman:i64; uzman_yön:i64; yığın:i64; ft_bayt:i64;
+    psqt_sade:i64; piyon_yapı:i64; HB5:i64; ctx:i64;
 }
 işlev s8_tanım_sakla(d:S8Tanım) {
     d.R=s8_R; d.relset=s8_relset; d.hata=s8_hata; d.rel_süz=s8_rel_süz;
@@ -1906,6 +3016,8 @@ işlev s8_tanım_sakla(d:S8Tanım) {
     d.B1=s8_B1; d.W2=s8_W2; d.B2=s8_B2; d.WO=s8_WO;
     d.BO=s8_BO; d.WE=s8_WE; d.BE=s8_BE; d.BAYT=s8_BAYT;
     d.HB=s8_HB; d.HB2=s8_HB2; d.HB3=s8_HB3; d.HB4=s8_HB4; d.çapa=s8_çapa;
+    d.uzman=s8_uzman; d.uzman_yön=s8_uzman_yön; d.yığın=s8_yığın; d.ft_bayt=s8_ft_bayt;
+    d.psqt_sade=s8_psqt_sade; d.piyon_yapı=s8_piyon_yapı; d.HB5=s8_HB5; d.ctx=s8_ctx;
 }
 işlev s8_tanım_geri_al(d:S8Tanım) {
     s8_R=d.R; s8_relset=d.relset; s8_hata=d.hata; s8_rel_süz=d.rel_süz;
@@ -1918,6 +3030,8 @@ işlev s8_tanım_geri_al(d:S8Tanım) {
     s8_B1=d.B1; s8_W2=d.W2; s8_B2=d.B2; s8_WO=d.WO;
     s8_BO=d.BO; s8_WE=d.WE; s8_BE=d.BE; s8_BAYT=d.BAYT;
     s8_HB=d.HB; s8_HB2=d.HB2; s8_HB3=d.HB3; s8_HB4=d.HB4; s8_çapa=d.çapa;
+    s8_uzman=d.uzman; s8_uzman_yön=d.uzman_yön; s8_yığın=d.yığın; s8_ft_bayt=d.ft_bayt;
+    s8_psqt_sade=d.psqt_sade; s8_piyon_yapı=d.piyon_yapı; s8_HB5=d.HB5; s8_ctx=d.ctx;
 }
 işlev s8_dosyadan(f:dosya,h:adres):i64 {
     önce:=yerel(S8Tanım); s8_tanım_sakla(önce); başarı:=0;
@@ -1944,23 +3058,35 @@ işlev s8_bellekten(h:adres,sessiz:i64):i64 {
 işlev s8_kur(h:adres,p:adres,deneme:i64,sessiz:i64):i64 {
     eğer ağ_parmakizi(p,s8_BAYT)!=u64_oku(h,6) { hizalı_bırak(p); hata("TNN-S8 ozet gecersiz"); dön 0; }
 
-    psqt_eksi:=hizalı_ayır(s8_PSQ*32,64);
+    psq_toplam:=s8_uzman*s8_PSQ;
+    psqt_satır:=seç(s8_psqt_sade!=0,768,psq_toplam);
+    psqt_eksi:=hizalı_ayır(psqt_satır*s8_yığın*4,64);
     eğer psqt_eksi==0 { hizalı_bırak(p); hata("ag PSQT bellegi ayrilamadi"); dön 0; }
 
-    yinele(i:=0;i<s8_PSQ*8;i+=1) { i32_yaz(psqt_eksi,i,i32(-i64(i16_oku(adres_ekle(p,s8_PSQT),i)))); }
+    psqt_dar:=1;
+    yinele(i:=0;i<psqt_satır*s8_yığın;i+=1) {
+        pv:=i64(i16_oku(adres_ekle(p,s8_PSQT),i));
+        eğer pv < -10922 || pv > 10922 { psqt_dar=0; }
+        i32_yaz(psqt_eksi,i,i32(-pv));
+    }
     ağı_bırak();
     ağ=p; ağ_türü=2; deneme_ağı=deneme; değer_nesli+=1;
     eğer s8_psqt_eksi!=0 { hizalı_bırak(s8_psqt_eksi); }
-    s8_psqt_eksi=psqt_eksi;
+    s8_psqt_eksi=psqt_eksi; s8_psqt_dar=psqt_dar;
 
     liste_var:=(işlemci_özellikleri()&u64(36))!=u64(0) || (T_SATIR_AVX!=0 && (işlemci_özellikleri()&u64(2))!=u64(0));
+    s8_tek_hat=(işlemci_özellikleri()&u64(32))!=u64(0);
     s8_toplu_etkin=(s8_rel_bayt==2 || (s8_RK&15)==0) && s8_RK<=s8_A && liste_var;
-    s8_geniş=s8_R>0 && s8_RK==s8_A && s8_direkt!=0 && liste_var;
+    s8_geniş=s8_R>0 && s8_RK==s8_A && s8_direkt!=0 && liste_var && s8_ft_bayt==2 && s8_uzman==1 && s8_psqt_sade==0;
     eğer s8_geniş && s8_rel_bayt==1 { s8_toplu_etkin=1; }
     s8_ph=0;
     eğer s8_R>0 && s8_RK<s8_A {
         s8_ph=s8_RK/2;
-        yinele(f:=0;f<s8_PSQ;f+=1) { s8_sırala(adres_ekle(ağ,f*s8_AB),s8_ph); }
+        eğer s8_ft_bayt==1 {
+            yinele(f:=0;f<psq_toplam;f+=1) { s8_sırala_i8(adres_ekle(ağ,f*s8_A),s8_ph); }
+        } yoksa {
+            yinele(f:=0;f<psq_toplam;f+=1) { s8_sırala(adres_ekle(ağ,f*s8_AB),s8_ph); }
+        }
         s8_sırala(adres_ekle(ağ,s8_BIAS),s8_ph);
     }
 
@@ -1968,7 +3094,7 @@ işlev s8_kur(h:adres,p:adres,deneme:i64,sessiz:i64):i64 {
     s8_kanal_düzenle(u64_oku(h,6));
     kn_blok_etkin=(işlemci_özellikleri()&u64(65))!=u64(0);
     eğer kn_blok_etkin {
-        yinele(bk:=0;bk<8;bk+=1) {
+        yinele(bk:=0;bk<s8_yığın;bk+=1) {
             kn_paketle(adres_ekle(adres(s8_w1p),bk*s8_L1*s8_AX),adres_ekle(adres(s8_b1p),bk*s8_L1*4),adres_ekle(ağ,s8_W1+bk*s8_L1*s8_AX),adres_ekle(ağ,s8_B1+bk*s8_L1*4),s8_AX,s8_L1);
             kn_paketle(adres_ekle(adres(s8_w2p),bk*s8_L2*2*s8_L1),adres_ekle(adres(s8_b2p),bk*s8_L2*4),adres_ekle(ağ,s8_W2+bk*s8_L2*2*s8_L1),adres_ekle(ağ,s8_B2+bk*s8_L2*4),2*s8_L1,s8_L2);
         }
@@ -1977,7 +3103,7 @@ işlev s8_kur(h:adres,p:adres,deneme:i64,sessiz:i64):i64 {
         adet:=0; yinele(j:=0;j<8;j+=1) { s8_indis_tablo[m*8+j]=u16(0); }
         yinele(j:=0;j<8;j+=1) { eğer (m&(1<<j))!=0 { s8_indis_tablo[m*8+adet]=u16(j); adet+=1; } }
     }
-    s8_grup_etkin=(işlemci_özellikleri()&u64(580))!=u64(0);
+    s8_grup_etkin=(işlemci_özellikleri()&u64(583))!=u64(0);
 
     s8_çift_etkin=T_ÖNPAKET_AVX2 && s8_L1==32 && s8_L2==16 && (işlemci_özellikleri()&u64(4))!=u64(0);
 
@@ -1985,14 +3111,16 @@ işlev s8_kur(h:adres,p:adres,deneme:i64,sessiz:i64):i64 {
     s8_hızlı_etkin=s8_A<=1024 && s8_S==0 && s8_ph>0 && s8_ph<=128 && (s8_ph&3)==0 && (s8_H&3)==0 &&
                    (s8_direkt!=0 || (!s8_asılı && !s8_gerilim)) && !s8_asılı2 && !s8_klasik && !s8_klasik2 && !s8_çapa &&
                    (s8_rel_bayt==2 || s8_rel_bayt==1) && s8_rel_hızlı!=0 && (s8_grup_etkin!=0 || (T_ÖNPAKET_AVX2!=0 && s8_çift_etkin!=0));
-    s8_geniş_hızlı=s8_geniş && s8_toplu_etkin && s8_A<=2048 && s8_S==0 && (s8_H&3)==0 && !s8_asılı2 && !s8_klasik && !s8_klasik2 && !s8_çapa &&
+    s8_geniş_hızlı=s8_geniş && s8_toplu_etkin && s8_A<=2048 && s8_S==0 && (s8_H&3)==0 && !s8_asılı2 && !s8_klasik && !s8_klasik2 && !s8_çapa && !s8_piyon_yapı &&
                    (s8_grup_etkin!=0 || (T_ÖNPAKET_AVX2!=0 && s8_çift_etkin!=0));
+    s8_netv4_güncelle();
+    eğer s8_direkt { tr_ofs_kur(s8_RK*s8_rel_bayt); }
     eğer T_ÖNPAKET_AVX2 && s8_çift_etkin {
-        yinele(bk:=0;bk<8;bk+=1) {
+        yinele(bk:=0;bk<s8_yığın;bk+=1) {
             eğer s8_L2==16 { s8_çift_paketle(adres_ekle(adres(s8_w2ç),bk*s8_L2*2*s8_L1*2),adres_ekle(ağ,s8_W2+bk*s8_L2*2*s8_L1),2*s8_L1,s8_L2); }
         }
     }
-    yinele(bk:=0;bk<8;bk+=1) {
+    yinele(bk:=0;bk<s8_yığın;bk+=1) {
         yinele(i:=0;i<s8_AX;i+=1) { yinele(o:=0;o<s8_L1;o+=1) {
             v:=i8_oku(adres_ekle(ağ,s8_W1+bk*s8_L1*s8_AX),o*s8_AX+i);
             i8_yaz(adres(s8_w1s),(bk*s8_AX+i)*s8_L1+o,v);
@@ -2000,7 +3128,7 @@ işlev s8_kur(h:adres,p:adres,deneme:i64,sessiz:i64):i64 {
         } }
     }
     eğer T_ÖNPAKET_AVX2 && s8_çift_etkin {
-        yinele(bk:=0;bk<8;bk+=1) {
+        yinele(bk:=0;bk<s8_yığın;bk+=1) {
             s8_karma_paketle(adres_ekle(adres(s8_karma_ptr),bk*s8_AX*2),adres_ekle(adres(s8_w1g),bk*s8_AX*32),adres_ekle(adres(s8_w1ç),bk*s8_AX*64),s8_AX);
         }
     }
@@ -2051,39 +3179,51 @@ işlev önbelleği_kur():i64 {
     }
     bellek_nesli+=1; dön 1;
 }
+işlev tt_öngetir(ana:u64) {
+    eğer ortak_bellek!=0 {
+        öngetir(adres_ekle(ortak_bellek,i64(çarp_yüksek_u64(ana,u64(bellek_kümesi)))*boyut(ÖnbellekKümesi)));
+    }
+}
 işlev önbellekten_oku(k:Konum,q:Önbellek):i64 {
     q.sınır=0;
     c:=gör(ÖnbellekKümesi,adres_ekle(ortak_bellek,i64(çarp_yüksek_u64(k.anahtar,u64(bellek_kümesi)))*boyut(ÖnbellekKümesi)));
     kısa:=u32(k.anahtar&u64(0xffffffff));
     eğer işçi_sayısı==1 {
-        yinele(i:=0;i<3;i+=1) {
-            r:=gör(ÖnbellekKaydı,adres_ekle(adres(c.kayıt),i*16)); bilgi:=i64(r.bilgi);
-            eğer (bilgi&3)!=0 && r.anahtar==kısa {
-                q.anahtar=k.anahtar; q.pv=(bilgi>>2)&1; q.boş=0; q.derinlik=i32(i64(r.derinlik)); q.puan=i32(i64(r.puan));
-                q.hamle=i64(r.hamle); q.sınır=bilgi&3; q.değer=i32(i64(r.değer)); q.değeri_var=i32((bilgi>>3)&1); q.nesil=i64(r.nesil);
-                dön 1;
+        tab:=adres(c.kayıt);
+        r:=gör(ÖnbellekKaydı,tab);
+        eğer r.anahtar!=kısa || (i64(r.bilgi)&3)==0 {
+            r=gör(ÖnbellekKaydı,adres_ekle(tab,16));
+            eğer r.anahtar!=kısa || (i64(r.bilgi)&3)==0 {
+                r=gör(ÖnbellekKaydı,adres_ekle(tab,32));
+                eğer r.anahtar!=kısa || (i64(r.bilgi)&3)==0 { dön 0; }
             }
         }
-        dön 0;
+        bilgi:=i64(r.bilgi);
+        q.pv=(bilgi>>2)&1; q.derinlik=i32(i64(r.derinlik)); q.puan=i32(i64(r.puan));
+        q.hamle=i64(r.hamle); q.sınır=bilgi&3; q.değer=i32(i64(r.değer)); q.değeri_var=i32((bilgi>>3)&1);
+        dön 1;
     }
 
     s1:=atomik_oku(&c.kilit);
     eğer (s1&1)!=0 { dön 0; }
     yinele(i:=0;i<3;i+=1) {
         p:=adres_ekle(adres(c.kayıt),i*16);
-        w0:=u64(atomik_oku(p)); w1:=u64(atomik_oku(adres_ekle(p,8)));
-        bilgi:=i64((w1>>u64(24))&u64(0xff));
-        eğer (bilgi&3)!=0 && u32(w0&u64(0xffffffff))==kısa {
-            eğer atomik_oku(&c.kilit)!=s1 { dön 0; }
-            q.anahtar=k.anahtar; q.pv=(bilgi>>2)&1; q.boş=0;
-            q.derinlik=i32(i64((w1>>u64(16))&u64(0xff)));
-            q.puan=i32(i64(i16((w0>>u64(48))&u64(0xffff))));
-            q.hamle=i64((w0>>u64(32))&u64(0xffff));
-            q.sınır=bilgi&3;
-            q.değer=i32(i64(i16(w1&u64(0xffff))));
-            q.değeri_var=i32((bilgi>>3)&1);
-            q.nesil=i64((w1>>u64(32))&u64(0xff));
-            dön 1;
+        w0:=u64(atomik_oku(p));
+        eğer u32(w0&u64(0xffffffff))==kısa {
+            w1:=u64(atomik_oku(adres_ekle(p,8)));
+            bilgi:=i64((w1>>u64(24))&u64(0xff));
+            eğer (bilgi&3)!=0 {
+                eğer atomik_oku(&c.kilit)!=s1 { dön 0; }
+                q.anahtar=k.anahtar; q.pv=(bilgi>>2)&1; q.boş=0;
+                q.derinlik=i32(i64((w1>>u64(16))&u64(0xff)));
+                q.puan=i32(i64(i16((w0>>u64(48))&u64(0xffff))));
+                q.hamle=i64((w0>>u64(32))&u64(0xffff));
+                q.sınır=bilgi&3;
+                q.değer=i32(i64(i16(w1&u64(0xffff))));
+                q.değeri_var=i32((bilgi>>3)&1);
+                q.nesil=i64((w1>>u64(32))&u64(0xff));
+                dön 1;
+            }
         }
     }
     dön 0;
@@ -2096,7 +3236,8 @@ genel kalıcı_değer:adres=0; genel değer_nesli:i64=1;
 işlev kalıcı_değer_al(i:i64):adres {
     eğer kalıcı_değer==0 { kalıcı_değer=bellek_ayır(AZAMİ_İŞÇİ*8); eğer kalıcı_değer==0 { dön 0; } bellek_sıfırla(kalıcı_değer,AZAMİ_İŞÇİ*8); }
     p:=adres_oku(kalıcı_değer,i);
-    eğer p==0 { p=büyük_ayır(DEĞER_YUVA*boyut(DeğerYuva)); eğer p!=0 { bellek_sıfırla(p,DEĞER_YUVA*boyut(DeğerYuva)); adres_yaz(kalıcı_değer,i,p); } }
+
+    eğer p==0 { et_b:=(DEĞER_YUVA+63)&~63; boy:=et_b+DEĞER_YUVA*boyut(DeğerYuva); p=büyük_ayır(boy); eğer p!=0 { bellek_sıfırla(p,boy); adres_yaz(kalıcı_değer,i,p); } }
     dön p;
 }
 
@@ -2110,14 +3251,15 @@ yapı Arayıcı {
 
     durum_adres:u64[AZAMİ_KAT];
 
-    hariç:i64[136]; taş_izi:i64[136]; önceki_av:i64[136]; kesme:i64[136]; şah_önbellek:u64[136]; budadı:i64[8];
-    kök_düğüm:i64[512]; kök_liyakat:i64[512]; sıra:i64[512]; son_pv:i32[512]; kök_ort:i32[512]; kök_ort_var:u8[512]; indirgeme:i32[136]; tehdit_mask:u64[136]; yakın_geçmiş:i16[16384]; deneme_no:i32[136]; sıfır_sonu:i64;
+    hariç:i64[136]; taş_izi:i64[136]; önceki_av:i64[136]; kesme:i64[136]; şah_önbellek:u64[136];
+    indirgeme:i32[136]; deneme_no:i32[136]; tehdit_mask:u64[136]; th_piyon:u64[136]; th_hafif:u64[136]; th_kale:u64[136]; th_anahtar:u64[136]; budadı:i64[8];
+    kök_düğüm:i64[512]; kök_liyakat:i64[512]; sıra:i64[512]; son_pv:i32[512]; kök_ort:i32[512]; kök_ort_var:u8[512]; yakın_geçmiş:i16[16384]; sıfır_sonu:i64;
 
     karşılık:i32[8192]; geçmiş:i16[32768]; alış_geçmişi:i32[5824]; düzeltme:i32[32768]; düzeltme_tp:i32[32768]; düzeltme_hf:i32[32768]; düzeltme_çift:i32[32768]; düzeltme_dv:i32[1536];
     yol:i64[16384];
 }
 
-yapı Sürek { v1:i16[692224]; v2:i16[692224]; v4:i16[692224]; piyon:i16[851968]; }
+yapı Sürek { v1:i16[692224]; v2:i16[692224]; v4:i16[692224]; piyon:i16[851968]; sıfır:i16[832]; }
 sabit AZAMİ_İŞÇİ=512;
 genel kalıcı_sürek:adres=0; genel kalıcı_liste:adres=0;
 
@@ -2155,11 +3297,44 @@ işlev çift_indisi(a:Arayıcı,kat:i64,o:i64):i64 {
 }
 işlev düzelt(a:Arayıcı,k:Konum,öz:i64,kat:i64):i64 {
     eğer !budama { dön öz; }
-    t:=320*i64(a.düzeltme[düzeltme_indisi(k)])+176*i64(a.düzeltme_hf[hafif_indisi(k)])+160*(i64(a.düzeltme_tp[taş_indisi(k,0)])+i64(a.düzeltme_tp[taş_indisi(k,1)]));
-    j:=dv_indisi(a,k,kat); eğer j>=0 { t+=96*i64(a.düzeltme_dv[j]); }
-    j2:=çift_indisi(a,kat,2); eğer j2>=0 { t+=96*i64(a.düzeltme_çift[j2]); }
-    j4:=çift_indisi(a,kat,4); eğer j4>=0 { t+=80*i64(a.düzeltme_çift[j4]); }
-    v:=öz+t/65536; dön seç(v < -24000,-24000,seç(v>24000,24000,v));
+    s:=k.sıra;
+    c1:=u64(0x9E3779B97F4A7C15); c2:=u64(0xC2B2AE3D27D4EB4F); c3:=u64(0x165667B19E3779F9);
+    c4:=u64(0xD6E8FEB86659FD93); c5:=u64(0x27D4EB2F165667C5); cm:=u64(0xBF58476D1CE4E5B9);
+    hp:=k.bit_tahtası[1]*c1+k.bit_tahtası[7]*c2; hp=(hp^(hp>>u64(31)))*c4;
+    b2:=k.bit_tahtası[2]; b3:=k.bit_tahtası[3]; b6:=k.bit_tahtası[6];
+    m23:=b2*c1+b3*c2;
+    ht0:=m23+k.bit_tahtası[4]*c3+k.bit_tahtası[5]*c4+b6*c5; ht0=(ht0^(ht0>>u64(29)))*cm; ht0^=ht0>>u64(32);
+    b8:=k.bit_tahtası[8]; b9:=k.bit_tahtası[9]; b12:=k.bit_tahtası[12];
+    hh:=m23+b6*c3+b8*c4+b9*c5+b12*u64(0x94D049BB133111EB); hh=(hh^(hh>>u64(30)))*cm;
+    ht1:=b8*c1+b9*c2+k.bit_tahtası[10]*c3+k.bit_tahtası[11]*c4+b12*c5; ht1=(ht1^(ht1>>u64(29)))*cm; ht1^=ht1>>u64(32);
+    t:=320*i64(a.düzeltme[s*16384+i64((hp>>u64(50))&u64(16383))])+
+       176*i64(a.düzeltme_hf[s*16384+i64((hh>>u64(50))&u64(16383))])+
+       160*(i64(a.düzeltme_tp[s*8192+i64(ht0&u64(8191))])+i64(a.düzeltme_tp[16384+s*8192+i64(ht1&u64(8191))]));
+    eğer kat>=1 {
+        h1:=a.önceki[kat];
+        eğer h1!=0 {
+            t1:=a.taş_izi[kat]; b1:=hedef(h1);
+            t+=96*i64(a.düzeltme_dv[s*768+(t1-1)*64+b1]);
+            m1:u64:=u64(t1*64+b1)*c2;
+            j1:=kat-1; h0:=0; t0:=0;
+            eğer j1>=1 { h0=a.önceki[j1]; t0=a.taş_izi[j1]; }
+            yoksa { h0=oyun_önceki[3]; t0=oyun_taş[3]; }
+            eğer h0!=0 {
+                x:u64:=u64(t0*64+hedef(h0))*c1+m1;
+                x=x^(x>>u64(31));
+                t+=96*i64(a.düzeltme_çift[i64((x>>u64(50))&u64(16383))]);
+            }
+            j3:=kat-3; h0=0; t0=0;
+            eğer j3>=1 { h0=a.önceki[j3]; t0=a.taş_izi[j3]; }
+            yoksa eğer j3>=-3 { h0=oyun_önceki[j3+3]; t0=oyun_taş[j3+3]; }
+            eğer h0!=0 {
+                x:u64:=u64(t0*64+hedef(h0))*c1+m1;
+                x=x^(x>>u64(31));
+                t+=80*i64(a.düzeltme_çift[16384+i64((x>>u64(50))&u64(16383))]);
+            }
+        }
+    }
+    v:=öz+seç(s8_netv5_değer,t*11/524288,t/65536); dön seç(v < -24000,-24000,seç(v>24000,24000,v));
 }
 işlev düzeltme_yaz(a:Arayıcı,k:Konum,fark:i64,derinlik:i64,kat:i64) {
     eğer !budama { dön 0; }
@@ -2230,11 +3405,26 @@ işlev kat_listesi(a:Arayıcı,kat:i64):Hamleler {
     eğer p==0 { p=kalıcı_liste_al(a.kimlik); a.listeler=p; }
     dön gör(Hamleler,adres_ekle(p,kat*boyut(Hamleler)));
 }
+genel yenileme_kap:i64[AZAMİ_İŞÇİ];
+işlev yenileme_bayt():i64 {
+    kbs:=seç(s8_PSQ==12288,16,32);
+    v5:=2*s8_uzman*kbs*2*boyut(S8Yenileme1024);
+    dön ençok(128*boyut(S8Yenileme),v5);
+}
 işlev yenilemeleri_temizle() {
     eğer adres(arayıcılar)==0 { dön 0; }
+    gerek:=yenileme_bayt();
     yinele(i:=0;i<arayıcı_kapasite;i+=1) {
         p:=arayıcılar[i].yenileme;
-        eğer p!=0 { bellek_sıfırla(p,128*boyut(S8Yenileme)); }
+        eğer p!=0 {
+            eğer yenileme_kap[i]<gerek {
+                hizalı_bırak(p);
+                p=hizalı_ayır(gerek,64);
+                arayıcılar[i].yenileme=p;
+                yenileme_kap[i]=seç(p!=0,gerek,0);
+            }
+            eğer p!=0 { bellek_sıfırla(p,yenileme_kap[i]); }
+        }
     }
 }
 işlev geçmişleri_temizle() {
@@ -2319,9 +3509,11 @@ işlev yakın_tekrar(a:Arayıcı,k:Konum,tehdit:i64):i64 {
 işlev arama_beraberliği(a:Arayıcı,k:Konum):i64 {
     eğer k.elli>=100 { dön 1; }
     tekrar:=0;
-    yinele(i:=k.iz_sayısı-3;i>=k.dönüşsüz;i-=2) {
+
+    yinele(i:=k.iz_sayısı-5;i>=k.dönüşsüz;i-=2) {
         eğer k.geçmiş[i]==k.anahtar { eğer i>=a.kök_iz { dön 1; } tekrar+=1; eğer tekrar>=2 { dön 1; } }
     }
+    eğer (k.bit_tahtası[1]|k.bit_tahtası[7]|k.bit_tahtası[4]|k.bit_tahtası[10]|k.bit_tahtası[5]|k.bit_tahtası[11])!=u64(0) { dön 0; }
     dön malzeme_beraberliği(k);
 }
 işlev malzeme_beraberliği(k:Konum):i64 {
@@ -2438,63 +3630,226 @@ işlev değişim(k:Konum,h:i64):i64 {
     dön kazanç[0];
 }
 
+işlev değişim_eşik_çivili(P:adres,o:u64,s:i64,şahlar:i64,pak:i64):i64 {
+    b:=pak&63; duran:=(pak>>6)&15; r:=(pak>>10)&1; biz:=(pak>>11)&1; n:=(pak>>12)&63;
+    terfi_payı:=seç(b<8 || b>=56,800,0); hb:=bit(b);
+    n<30 && duran!=6 iken {
+        x:=r*6; y:=(1-r)*6;
+        K:=(şahlar>>(r*8))&63; canlı:=o&~hb;
+        seçilen:=-1; seçilen_c:=0;
+        şah_sabit:=(((piyon_alanı[r*64+K]&u64_oku(P,y+1)) | (at_alanı[K]&u64_oku(P,y+2)) | (şah_alanı[K]&u64_oku(P,y+6)))&canlı)!=u64(0);
+        eğer !şah_sabit {
+            ed:=(u64_oku(P,y+3)|u64_oku(P,y+5))&canlı&fil_ışını[K];
+            eo:=(u64_oku(P,y+4)|u64_oku(P,y+5))&canlı&kale_ışını[K];
+            eğer (ed|eo)==u64(0) {
+                aday:=piyon_alanı[(1-r)*64+b]&u64_oku(P,x+1)&o;
+                eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=1; }
+                yoksa {
+                    aday=at_alanı[b]&u64_oku(P,x+2)&o;
+                    eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=2; }
+                    yoksa {
+                        da:=u64(0); bq:=(u64_oku(P,x+3)|u64_oku(P,x+5))&o;
+                        eğer (fil_ışını[b]&bq)!=u64(0) { da=fil_saldırısı(b,o); aday=da&u64_oku(P,x+3)&o; }
+                        eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=3; }
+                        yoksa {
+                            ra:=u64(0); rq:=(u64_oku(P,x+4)|u64_oku(P,x+5))&o;
+                            eğer (kale_ışını[b]&rq)!=u64(0) { ra=kale_saldırısı(b,o); aday=ra&u64_oku(P,x+4)&o; }
+                            eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=4; }
+                            yoksa {
+                                aday=(da|ra)&u64_oku(P,x+5)&o;
+                                eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=5; }
+                            }
+                        }
+                    }
+                }
+            } yoksa {
+                da:=u64(0); ra:=u64(0); da_var:=0; ra_var:=0;
+                yinele(c:=1;c<=5;c+=1) {
+                    aday:=u64(0);
+                    eğer c==1 { aday=piyon_alanı[(1-r)*64+b]&u64_oku(P,x+1)&o; }
+                    yoksa eğer c==2 { aday=at_alanı[b]&u64_oku(P,x+2)&o; }
+                    yoksa eğer c==3 {
+                        eğer (fil_ışını[b]&((u64_oku(P,x+3)|u64_oku(P,x+5))&o))!=u64(0) { da=fil_saldırısı(b,o); da_var=1; aday=da&u64_oku(P,x+3)&o; }
+                    } yoksa eğer c==4 {
+                        eğer (kale_ışını[b]&((u64_oku(P,x+4)|u64_oku(P,x+5))&o))!=u64(0) { ra=kale_saldırısı(b,o); ra_var=1; aday=ra&u64_oku(P,x+4)&o; }
+                    } yoksa {
+                        eğer da_var || ra_var { aday=(da|ra)&u64_oku(P,x+5)&o; }
+                    }
+                    aday!=u64(0) iken {
+                        sq:=ilk_bit(i64(aday)); aday&=aday-u64(1);
+                        occ:=o&~bit(sq);
+                        eğer (ed==u64(0) || (fil_saldırısı(K,occ)&ed)==u64(0)) &&
+                             (eo==u64(0) || (kale_saldırısı(K,occ)&eo)==u64(0)) { seçilen=sq; seçilen_c=c; kır; }
+                    }
+                    eğer seçilen>=0 { kır; }
+                }
+            }
+        }
+        eğer seçilen<0 {
+            aday:=şah_alanı[b]&u64_oku(P,x+6)&o;
+            eğer aday!=u64(0) {
+                sq:=ilk_bit(i64(aday)); occ:=o&~bit(sq);
+                eğer (((piyon_alanı[r*64+b]&u64_oku(P,y+1)) | (at_alanı[b]&u64_oku(P,y+2)) | (şah_alanı[b]&u64_oku(P,y+6)))&canlı)==u64(0) {
+                    ed2:=(u64_oku(P,y+3)|u64_oku(P,y+5))&canlı&fil_ışını[b];
+                    eo2:=(u64_oku(P,y+4)|u64_oku(P,y+5))&canlı&kale_ışını[b];
+                    eğer (ed2==u64(0) || (fil_saldırısı(b,occ)&ed2)==u64(0)) &&
+                         (eo2==u64(0) || (kale_saldırısı(b,occ)&eo2)==u64(0)) { seçilen=sq; seçilen_c=6; }
+                }
+            }
+        }
+        eğer seçilen<0 { kır; }
+        terfi_t:=seç(seçilen_c==1 && terfi_payı!=0,5,seçilen_c);
+        n+=1; kazanç:=değişim_bedeli[duran]+seç(terfi_t!=seçilen_c,800,0);
+        eğer r==biz { s+=kazanç; } yoksa { s-=kazanç; }
+        o&=~bit(seçilen);
+        eğer seçilen_c==6 { şahlar=(şahlar&~(255<<(r*8)))|(b<<(r*8)); }
+        duran=terfi_t; r=1-r;
+        eğer r==biz {
+            eğer s>=0 { dön 1; }
+            eğer s+değişim_bedeli[duran]+terfi_payı<0 { dön 0; }
+        } yoksa {
+            eğer s<0 { dön 0; }
+            eğer s-değişim_bedeli[duran]-terfi_payı>=0 { dön 1; }
+        }
+    }
+    dön seç(s>=0,1,0);
+}
+
 işlev değişim_eşik(k:Konum,h:i64,eşik:i64):i64 {
     ht:=hamle_türü(h); eğer ht==ROK { dön seç(eşik<=0,1,0); }
     a:=kaynak(h); b:=hedef(h); biz:=k.sıra; t:=i64(k.tahta[a]); av:=alınan_taş(k,h);
     s:=değişim_bedeli[av]+seç(ht>=4,değişim_bedeli[ht-2]-100,0)-eşik;
     eğer s<0 { dön 0; }
-    o0:=(dolu(k)&~bit(a))|bit(b); x:=(1-biz)*6;
-    eğer ((piyon_alanı[biz*64+b]&k.bit_tahtası[x+1]) | (at_alanı[b]&k.bit_tahtası[x+2]) |
-        (fil_saldırısı(b,o0)&(k.bit_tahtası[x+3]|k.bit_tahtası[x+5])) |
-        (kale_saldırısı(b,o0)&(k.bit_tahtası[x+4]|k.bit_tahtası[x+5])) | (şah_alanı[b]&k.bit_tahtası[x+6]))==u64(0) { dön 1; }
-    yeni:=seç(ht>=4,biz*6+ht-2,t);
+    yeni_t:=seç(ht>=4,ht-2,tür(t));
+    eğer yeni_t==6 { dön 1; }
 
-    terfi_payı:=seç(b/8==0 || b/8==7,800,0);
-    eğer s-değişim_bedeli[tür(yeni)]-terfi_payı>=0 { dön 1; }
-
+    terfi_payı:=seç(b<8 || b>=56,800,0);
+    eğer s-değişim_bedeli[yeni_t]-terfi_payı>=0 { dön 1; }
     P:=adres(k.bit_tahtası); hb:=bit(b);
-    o:=dolu(k)&~bit(a);
-    s2:=seç(ht==GEÇERKEN,b+seç(biz==0,-8,8),b);
-    eğer av!=0 { o&=~bit(s2); }
-    o|=hb;
-    şah0:=k.şah[0]; şah1:=k.şah[1];
-    eğer tür(t)==6 { eğer biz==0 { şah0=b; } yoksa { şah1=b; } }
-    n:=0; duran:=yeni; r:=1-biz;
-    n<30 && tür(duran)!=6 iken {
-        x:=r*6; y:=(1-r)*6;
-        saldıran:=((piyon_alanı[(1-r)*64+b]&u64_oku(P,x+1)) | (at_alanı[b]&u64_oku(P,x+2)) |
-            (fil_saldırısı(b,o)&(u64_oku(P,x+3)|u64_oku(P,x+5))) |
-            (kale_saldırısı(b,o)&(u64_oku(P,x+4)|u64_oku(P,x+5))) | (şah_alanı[b]&u64_oku(P,x+6)))&o;
-        K:=seç(r==0,şah0,şah1); canlı:=o&~hb; seçilen:=-1; seçilen_c:=0;
-        yinele(c:=1;c<=6;c+=1) {
-            aday:=saldıran&u64_oku(P,x+c);
-            aday!=u64(0) iken {
-                sq:=ilk_bit(i64(aday)); aday&=aday-u64(1);
-                occ:=o&~bit(sq); KK:=seç(c==6,b,K);
-                tehdit:=((piyon_alanı[r*64+KK]&u64_oku(P,y+1)) | (at_alanı[KK]&u64_oku(P,y+2)) |
-                    (fil_saldırısı(KK,occ)&(u64_oku(P,y+3)|u64_oku(P,y+5))) |
-                    (kale_saldırısı(KK,occ)&(u64_oku(P,y+4)|u64_oku(P,y+5))) | (şah_alanı[KK]&u64_oku(P,y+6)))&canlı;
-                eğer tehdit==u64(0) { seçilen=sq; seçilen_c=c; kır; }
-            }
-            eğer seçilen>=0 { kır; }
+    o:=(dolu(k)&~bit(a))|hb;
+    eğer ht==GEÇERKEN {
+        x0:=(1-biz)*6;
+        eğer ((piyon_alanı[biz*64+b]&u64_oku(P,x0+1)) | (at_alanı[b]&u64_oku(P,x0+2)) | (şah_alanı[b]&u64_oku(P,x0+6)))==u64(0) {
+            d0:=u64_oku(P,x0+3)|u64_oku(P,x0+5); r0:=u64_oku(P,x0+4)|u64_oku(P,x0+5);
+            eğer ((fil_ışını[b]&d0)==u64(0) || (fil_saldırısı(b,o)&d0)==u64(0)) &&
+                 ((kale_ışını[b]&r0)==u64(0) || (kale_saldırısı(b,o)&r0)==u64(0)) { dön 1; }
         }
-        eğer seçilen<0 { kır; }
-        alınan:=x+seçilen_c; terfi:=seç(seçilen_c==1 && b/8==seç(r==0,7,0),x+5,alınan);
-        n+=1; kazanç:=değişim_bedeli[tür(duran)]+değişim_bedeli[tür(terfi)]-değişim_bedeli[tür(alınan)];
-        eğer r==biz { s+=kazanç; } yoksa { s-=kazanç; }
-        o&=~bit(seçilen);
-        eğer seçilen_c==6 { eğer r==0 { şah0=b; } yoksa { şah1=b; } }
-        duran=terfi; r=1-r;
+        o&=~bit(b+seç(biz==0,-8,8));
+    }
 
-        eğer r==biz {
+    r0:=1-biz; x0:=r0*6; y0:=biz*6; Kr:=k.şah[r0]; canlı:=o&~hb;
+    duran:=yeni_t; çiv_r:=r0; çiv_n:=0;
+    ed_k:=(u64_oku(P,y0+3)|u64_oku(P,y0+5))&fil_ışını[Kr]&canlı;
+    eo_k:=(u64_oku(P,y0+4)|u64_oku(P,y0+5))&kale_ışını[Kr]&canlı;
+    k_teh_ray:=seç(ed_k!=u64(0),fil_ışını[Kr],u64(0))|seç(eo_k!=u64(0),kale_ışını[Kr],u64(0));
+    eğer ht!=GEÇERKEN && (k_teh_ray&bit(a))==u64(0) {
+        seçilen:=-1; seçilen_c:=0;
+        aday:=piyon_alanı[biz*64+b]&u64_oku(P,x0+1)&o;
+        eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=1; }
+        yoksa {
+            aday=at_alanı[b]&u64_oku(P,x0+2)&o;
+            eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=2; }
+            yoksa {
+                da:=u64(0); bq:=(u64_oku(P,x0+3)|u64_oku(P,x0+5))&o;
+                eğer (fil_ışını[b]&bq)!=u64(0) { da=fil_saldırısı(b,o); aday=da&u64_oku(P,x0+3)&o; }
+                eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=3; }
+                yoksa {
+                    ra:=u64(0); rq:=(u64_oku(P,x0+4)|u64_oku(P,x0+5))&o;
+                    eğer (kale_ışını[b]&rq)!=u64(0) { ra=kale_saldırısı(b,o); aday=ra&u64_oku(P,x0+4)&o; }
+                    eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=4; }
+                    yoksa {
+                        aday=(da|ra)&u64_oku(P,x0+5)&o;
+                        eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=5; }
+                        yoksa {
+                            aday=şah_alanı[b]&u64_oku(P,x0+6)&o;
+                            eğer aday!=u64(0) {
+                                sq:=ilk_bit(i64(aday)); occ:=o&~bit(sq);
+                                eğer (((piyon_alanı[r0*64+b]&u64_oku(P,y0+1)) | (at_alanı[b]&u64_oku(P,y0+2)) | (şah_alanı[b]&u64_oku(P,y0+6)))&canlı)==u64(0) {
+                                    ed2:=(u64_oku(P,y0+3)|u64_oku(P,y0+5))&canlı&fil_ışını[b];
+                                    eo2:=(u64_oku(P,y0+4)|u64_oku(P,y0+5))&canlı&kale_ışını[b];
+                                    eğer (ed2==u64(0) || (fil_saldırısı(b,occ)&ed2)==u64(0)) &&
+                                         (eo2==u64(0) || (kale_saldırısı(b,occ)&eo2)==u64(0)) {
+                                        s-=değişim_bedeli[yeni_t];
+                                        dön seç(s>=0,1,0);
+                                    }
+                                }
+                            }
+                            dön 1;
+                        }
+                    }
+                }
+            }
+        }
+        eğer (k_teh_ray&bit(seçilen))==u64(0) {
+            terfi_t:=seç(seçilen_c==1 && terfi_payı!=0,5,seçilen_c);
+            s-=değişim_bedeli[yeni_t]+seç(terfi_t!=seçilen_c,800,0);
             eğer s>=0 { dön 1; }
-            eğer s+değişim_bedeli[tür(duran)]+terfi_payı<0 { dön 0; }
-        } yoksa {
-            eğer s<0 { dön 0; }
-            eğer s-değişim_bedeli[tür(duran)]-terfi_payı>=0 { dön 1; }
+            eğer s+değişim_bedeli[terfi_t]+terfi_payı<0 { dön 0; }
+            o&=~bit(seçilen); duran=terfi_t;
+            Kb:=k.şah[biz]; canlı=o&~hb;
+            kb_teh:=((((piyon_alanı[biz*64+Kb]&u64_oku(P,x0+1)) | (at_alanı[Kb]&u64_oku(P,x0+2)) | (şah_alanı[Kb]&u64_oku(P,x0+6))) |
+                      ((u64_oku(P,x0+3)|u64_oku(P,x0+5))&fil_ışını[Kb]) |
+                      ((u64_oku(P,x0+4)|u64_oku(P,x0+5))&kale_ışını[Kb]))&canlı)!=u64(0);
+            eğer kb_teh || k_teh_ray!=u64(0) {
+                çiv_r=biz; çiv_n=1;
+            } yoksa {
+                n:=1; r:=biz;
+                n<30 iken {
+                    x:=r*6; y:=(1-r)*6;
+                    seçilen=-1; seçilen_c=0;
+                    aday=piyon_alanı[(1-r)*64+b]&u64_oku(P,x+1)&o;
+                    eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=1; }
+                    yoksa {
+                        aday=at_alanı[b]&u64_oku(P,x+2)&o;
+                        eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=2; }
+                        yoksa {
+                            da:=u64(0); bq:=(u64_oku(P,x+3)|u64_oku(P,x+5))&o;
+                            eğer (fil_ışını[b]&bq)!=u64(0) { da=fil_saldırısı(b,o); aday=da&u64_oku(P,x+3)&o; }
+                            eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=3; }
+                            yoksa {
+                                ra:=u64(0); rq:=(u64_oku(P,x+4)|u64_oku(P,x+5))&o;
+                                eğer (kale_ışını[b]&rq)!=u64(0) { ra=kale_saldırısı(b,o); aday=ra&u64_oku(P,x+4)&o; }
+                                eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=4; }
+                                yoksa {
+                                    aday=(da|ra)&u64_oku(P,x+5)&o;
+                                    eğer aday!=u64(0) { seçilen=ilk_bit(i64(aday)); seçilen_c=5; }
+                                    yoksa {
+                                        aday=şah_alanı[b]&u64_oku(P,x+6)&o;
+                                        eğer aday!=u64(0) {
+                                            sq:=ilk_bit(i64(aday)); occ:=o&~bit(sq); canlı=o&~hb;
+                                            eğer (((piyon_alanı[r*64+b]&u64_oku(P,y+1)) | (at_alanı[b]&u64_oku(P,y+2)) | (şah_alanı[b]&u64_oku(P,y+6)))&canlı)==u64(0) {
+                                                ed2:=(u64_oku(P,y+3)|u64_oku(P,y+5))&canlı&fil_ışını[b];
+                                                eo2:=(u64_oku(P,y+4)|u64_oku(P,y+5))&canlı&kale_ışını[b];
+                                                eğer (ed2==u64(0) || (fil_saldırısı(b,occ)&ed2)==u64(0)) &&
+                                                     (eo2==u64(0) || (kale_saldırısı(b,occ)&eo2)==u64(0)) {
+                                                    eğer r==biz { s+=değişim_bedeli[duran]; } yoksa { s-=değişim_bedeli[duran]; }
+                                                    dön seç(s>=0,1,0);
+                                                }
+                                            }
+                                        }
+                                        kır;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    terfi_t=seç(seçilen_c==1 && terfi_payı!=0,5,seçilen_c);
+                    n+=1; kazanç:=değişim_bedeli[duran]+seç(terfi_t!=seçilen_c,800,0);
+                    eğer r==biz { s+=kazanç; } yoksa { s-=kazanç; }
+                    o&=~bit(seçilen); duran=terfi_t; r=1-r;
+                    eğer r==biz {
+                        eğer s>=0 { dön 1; }
+                        eğer s+değişim_bedeli[duran]+terfi_payı<0 { dön 0; }
+                    } yoksa {
+                        eğer s<0 { dön 0; }
+                        eğer s-değişim_bedeli[duran]-terfi_payı>=0 { dön 1; }
+                    }
+                }
+                dön seç(s>=0,1,0);
+            }
         }
     }
-    dön seç(s>=0,1,0);
+    dön değişim_eşik_çivili(P,o,s,k.şah[0]|(k.şah[1]<<8),b|(duran<<6)|(çiv_r<<10)|(biz<<11)|(çiv_n<<12));
 }
 
 sabit BUDAMA_TÜM=127;
@@ -2537,7 +3892,7 @@ işlev rakip_tehdit_maskesi(k:Konum):u64 {
 işlev geçmiş_indis(r:i64,h:i64,tm:u64):i64 {
     kh:=kaynak(h); hh:=hedef(h);
     tb:=i64(((tm>>u64(kh))&u64(1))<<u64(1))+i64((tm>>u64(hh))&u64(1));
-    dön (r*4+tb)*4096+kh*64+hh;
+    dön (r*4+tb)*4096+(h&4095);
 }
 işlev geçmiş_yaz_tm(a:Arayıcı,r:i64,h:i64,tm:u64,ödül:i64) {
     j:=geçmiş_indis(r,h,tm); v:=i64(a.geçmiş[j]);
@@ -2548,7 +3903,7 @@ işlev geçmiş_yaz(a:Arayıcı,r:i64,h:i64,ödül:i64) {
 }
 işlev yakın_yaz(a:Arayıcı,kat:i64,h:i64,ödül:i64) {
     eğer kat>=4 { dön 0; }
-    j:=kat*4096+kaynak(h)*64+hedef(h); v:=i64(a.yakın_geçmiş[j]);
+    j:=kat*4096+(h&4095); v:=i64(a.yakın_geçmiş[j]);
     ö:=enaz(8192,ençok(-8192,ödül));
     a.yakın_geçmiş[j]=i16(v+ö-v*mutlak(ö)/8192);
 }
@@ -2582,12 +3937,24 @@ işlev piyon_yaz(a:Arayıcı,k:Konum,taş:i64,b:i64,ödül:i64) {
     s:=gör(Sürek,a.sürek); j:=piyon_yeri(k)+taş*64+b; v:=i64(s.piyon[j]);
     s.piyon[j]=i16(enaz(32767,ençok(-32768,v+ödül-v*mutlak(ödül)/16384)));
 }
+işlev piyon_ptr_yaz(vp:adres,sj:i64,ödül:i64) {
+    v:=i64(i16_oku(vp,sj));
+    i16_yaz(vp,sj,i16(enaz(32767,ençok(-32768,v+ödül-v*mutlak(ödül)/16384))));
+}
 işlev sürek_oku(a:Arayıcı,kat:i64,taş:i64,b:i64):i64 {
     s:=gör(Sürek,a.sürek); toplam:=0;
     y:=sürek_yeri(a,kat,1); eğer y>=0 { toplam+=i64(s.v1[y+taş*64+b]); }
     y=sürek_yeri(a,kat,2); eğer y>=0 { toplam+=i64(s.v2[y+taş*64+b]); }
     y=sürek_yeri(a,kat,4); eğer y>=0 { toplam+=i64(s.v4[y+taş*64+b]); }
     dön toplam;
+}
+işlev sürek_ptr_yaz(sü:Sürek,v1:adres,v2:adres,v4:adres,sj:i64,ödül:i64) {
+    sf:=adres(sü.sıfır); artı:=(i64(i16_oku(v1,sj))>0)+(i64(i16_oku(v2,sj))>0)+(i64(i16_oku(v4,sj))>0);
+    ö:=ödül*(16+artı)/16;
+    eğer v1!=sf { v:=i64(i16_oku(v1,sj)); i16_yaz(v1,sj,i16(enaz(32767,ençok(-32768,v+ö-v*mutlak(ö)/16384)))); }
+    eğer v2!=sf { v:=i64(i16_oku(v2,sj)); i16_yaz(v2,sj,i16(enaz(32767,ençok(-32768,v+ö-v*mutlak(ö)/16384)))); }
+    öd4:=ö/2;
+    eğer v4!=sf { v:=i64(i16_oku(v4,sj)); i16_yaz(v4,sj,i16(enaz(32767,ençok(-32768,v+öd4-v*mutlak(öd4)/16384)))); }
 }
 işlev sürek_yaz(a:Arayıcı,kat:i64,taş:i64,b:i64,ödül:i64) {
     s:=gör(Sürek,a.sürek); artı:=0;
@@ -2635,6 +4002,27 @@ işlev şah_sorgusu(k:Konum,q:ŞahSorgusu,h:i64):i64 {
     dön (q.hedef[t]&bit(b))!=u64(0) || ((q.açan&bit(a))!=u64(0) && (aynı_hat[q.şah*64+a]&bit(b))==u64(0));
 }
 
+işlev tehdit_doldur(a:Arayıcı,k:Konum,kat:i64) {
+    o:=1-k.sıra; ob:=o*6; P:=k.bit_tahtası[ob+1];
+    pa:=seç(o==0,((P<<u64(7))&u64(0x7f7f7f7f7f7f7f7f))|((P<<u64(9))&u64(0xfefefefefefefefe)),
+                 ((P>>u64(9))&u64(0x7f7f7f7f7f7f7f7f))|((P>>u64(7))&u64(0xfefefefefefefefe)));
+    hf:=pa; kl:=u64(0); tüm:=u64(0);
+    eğer s8_att_etkin && a.durum_geçerli[kat]==u8(1) {
+        att:=adres_ekle(adres_oku(adres(a.durum_adres),kat),s8_TRO);
+        hf|=s8_saldırı_birleştir(att,k.bit_tahtası[ob+2]|k.bit_tahtası[ob+3]);
+        kl=hf|s8_saldırı_birleştir(att,k.bit_tahtası[ob+4]);
+        tüm=kl|s8_saldırı_birleştir(att,k.bit_tahtası[ob+5])|şah_alanı[k.şah[o]];
+    } yoksa {
+        d:=dolu(k);
+        x:=k.bit_tahtası[ob+2]; x!=u64(0) iken { s:=ilk_bit(i64(x)); x&=x-u64(1); hf|=at_alanı[s]; }
+        x=k.bit_tahtası[ob+3]; x!=u64(0) iken { s:=ilk_bit(i64(x)); x&=x-u64(1); hf|=fil_saldırısı(s,d); }
+        kl=hf; x=k.bit_tahtası[ob+4]; x!=u64(0) iken { s:=ilk_bit(i64(x)); x&=x-u64(1); kl|=kale_saldırısı(s,d); }
+        tüm=kl|şah_alanı[k.şah[o]];
+        x=k.bit_tahtası[ob+5]; x!=u64(0) iken { s:=ilk_bit(i64(x)); x&=x-u64(1); tüm|=fil_saldırısı(s,d)|kale_saldırısı(s,d); }
+    }
+    a.th_piyon[kat]=pa; a.th_hafif[kat]=hf; a.th_kale[kat]=kl; a.tehdit_mask[kat]=tüm;
+    a.th_anahtar[kat]=k.anahtar|u64(1);
+}
 yapı Tehditler { piyon:u64; hafif:u64; kale:u64; hazır:i64; }
 işlev tehditleri_kur(k:Konum,t:Tehditler) {
     o:=1-k.sıra; d:=dolu(k); P:=k.bit_tahtası[o*6+1]; A:=u64(0x0101010101010101); H:=u64(0x8080808080808080);
@@ -2664,9 +4052,107 @@ işlev sırala_alış(a:Arayıcı,l:Hamleler,öneri:i64,ilk:i64) {
         l.değer[i]=i32(değer);
     }
 }
+
+tablo tehdit_payı:i64[7]={0,0,14400,15360,24000,43200,0};
+işlev sırala_sessiz_genel(a:Arayıcı,l:Hamleler,kat:i64,ilk:i64,vp:adres,v1:adres,v2:adres,v4:adres) {
+    k:=a.konum; şs:=liste_şs(l);
+    tm_s:=a.tehdit_mask[kat];
+    th_d:=yerel_dizi(u64,7);
+    th_d[0]=u64(0); th_d[1]=u64(0); th_d[2]=a.th_piyon[kat]; th_d[3]=a.th_piyon[kat]; th_d[4]=a.th_hafif[kat]; th_d[5]=a.th_kale[kat]; th_d[6]=u64(0);
+    sıra:=k.sıra; katil1:=a.katiller[kat*2]; katil2:=a.katiller[kat*2+1];
+    g_tab:=adres_ekle(adres(a.geçmiş),sıra*32768);
+    önceki:=seç(kat>=1,a.önceki[kat],oyun_önceki[3]); karşı:=-1;
+    eğer önceki!=0 { karşı=i64(a.karşılık[sıra*4096+kaynak(önceki)*64+hedef(önceki)]); }
+    o:=1-sıra; h5:=k.bit_tahtası[o*6+5]; h45:=h5|k.bit_tahtası[o*6+4]; h2345:=h45|k.bit_tahtası[o*6+2]|k.bit_tahtası[o*6+3];
+    d:=dolu(k); şs_özel:=şs.özel; şs_açan:=şs.açan; şs_şah64:=şs.şah*64;
+    yinele(i:=ilk;i<l.adet;i+=1) {
+        h:=i64(l.hamle[i]); kh:=kaynak(h); hh:=hedef(h); ht:=hamle_türü(h);
+        taş:=i64(k.tahta[kh]); tt:=taş-sıra*6; sj:=taş*64+hh;
+        l.alış[i]=i8(0);
+        tb:=i64(((tm_s>>u64(kh))&u64(1))<<u64(1))+i64((tm_s>>u64(hh))&u64(1));
+        değer:=2*i64(i16_oku(g_tab,tb*4096+(h&4095)))+2*i64(i16_oku(vp,sj));
+        eğer kat<4 {
+            yv:=i64(a.yakın_geçmiş[kat*4096+(h&4095)]);
+            değer+=seç(kat==0,yv*6,seç(kat==1,yv*3,seç(kat==2,yv*2,yv*3/2)));
+        }
+        değer+=i64(i16_oku(v1,sj))+i64(i16_oku(v2,sj))+i64(i16_oku(v4,sj));
+        eğer h==katil1 { değer+=18000; }
+        yoksa eğer h==katil2 { değer+=12000; }
+        eğer h==karşı { değer+=16000; }
+        şv:=0;
+        eğer ht!=0 { şv=1; }
+        yoksa eğer şs_özel { şv=şah_verir(k,h); }
+        yoksa { şv=(şs.hedef[tt]&bit(hh))!=u64(0) || ((şs_açan&bit(kh))!=u64(0) && (aynı_hat[şs_şah64+kh]&bit(hh))==u64(0)); }
+        eğer şv && değişim_eşik(k,h,-60) { değer+=18000; }
+        eğer tt==1 {
+            eğer (piyon_alanı[sıra*64+hh]&h2345)!=u64(0) { değer+=14000; }
+        } yoksa eğer tt==2 {
+            eğer (at_alanı[hh]&h45)!=u64(0) { değer+=14000; }
+        } yoksa eğer tt==3 {
+            eğer (fil_ışını[hh]&h45)!=u64(0) && (fil_saldırısı(hh,(d&~bit(kh))|bit(hh))&h45)!=u64(0) { değer+=14000; }
+        } yoksa eğer tt==4 {
+            eğer (kale_ışını[hh]&h5)!=u64(0) && (kale_saldırısı(hh,(d&~bit(kh))|bit(hh))&h5)!=u64(0) { değer+=14000; }
+        }
+        küme:=th_d[tt];
+        değer+=(i64((küme>>u64(kh))&u64(1))-i64((küme>>u64(hh))&u64(1)))*tehdit_payı[tt];
+        l.değer[i]=i32(değer);
+    }
+}
+
+işlev sırala_sessiz(a:Arayıcı,l:Hamleler,kat:i64,ilk:i64,vp:adres,v1:adres,v2:adres,v4:adres) {
+    k:=a.konum; şs:=liste_şs(l);
+    eğer !şs.hazır { şah_sorgusu_kur(k,şs); }
+    eğer a.th_anahtar[kat]!=(k.anahtar|u64(1)) { tehdit_doldur(a,k,kat); }
+    eğer kat<4 || şs.özel { sırala_sessiz_genel(a,l,kat,ilk,vp,v1,v2,v4); dön 0; }
+    tm_s:=a.tehdit_mask[kat]; th_p:=a.th_piyon[kat]; th_h:=a.th_hafif[kat]; th_k:=a.th_kale[kat];
+    sıra:=k.sıra; katil1:=a.katiller[kat*2]; katil2:=a.katiller[kat*2+1];
+    g_tab:=adres_ekle(adres(a.geçmiş),sıra*32768);
+    önceki:=a.önceki[kat]; karşı:=-1;
+    eğer önceki!=0 { karşı=i64(a.karşılık[sıra*4096+kaynak(önceki)*64+hedef(önceki)]); }
+    o:=1-sıra; h5:=k.bit_tahtası[o*6+5]; h45:=h5|k.bit_tahtası[o*6+4]; h2345:=h45|k.bit_tahtası[o*6+2]|k.bit_tahtası[o*6+3];
+    p_alan:=adres_ekle(adres(piyon_alanı),sıra*512);
+    şs_açan:=şs.açan;
+    sıra6:=sıra*6;
+    şah_idx:=yerel_dizi(u16,512); şah_n:=0; adet:=l.adet;
+    yinele(i:=ilk;i<adet;i+=1) {
+        h:=i64(l.hamle[i]); kh:=kaynak(h); hh:=hedef(h); ht:=hamle_türü(h);
+        taş:=i64(k.tahta[kh]); tt:=taş-sıra6; sj:=taş*64+hh;
+        l.alış[i]=i8(0);
+        tb:=i64(((tm_s>>u64(kh))&u64(1))<<u64(1))+i64((tm_s>>u64(hh))&u64(1));
+        değer:=2*i64(i16_oku(g_tab,tb*4096+(h&4095)))+2*i64(i16_oku(vp,sj))+
+               i64(i16_oku(v1,sj))+i64(i16_oku(v2,sj))+i64(i16_oku(v4,sj));
+        eğer h==katil1 { değer+=18000; }
+        yoksa eğer h==katil2 { değer+=12000; }
+        eğer h==karşı { değer+=16000; }
+        eğer ht!=0 || (şs.hedef[tt]&bit(hh))!=u64(0) || ((şs_açan&bit(kh))!=u64(0) && (aynı_hat[şs.şah*64+kh]&bit(hh))==u64(0)) {
+            şah_idx[şah_n]=u16(i); şah_n+=1;
+        }
+        eğer tt==1 {
+            eğer (u64_oku(p_alan,hh)&h2345)!=u64(0) { değer+=14000; }
+        } yoksa eğer tt==2 {
+            eğer (at_alanı[hh]&h45)!=u64(0) { değer+=14000; }
+            değer+=(i64((th_p>>u64(kh))&u64(1))-i64((th_p>>u64(hh))&u64(1)))*14400;
+        } yoksa eğer tt==3 {
+            eğer (fil_ışını[hh]&h45)!=u64(0) && (fil_saldırısı(hh,(dolu(k)&~bit(kh))|bit(hh))&h45)!=u64(0) { değer+=14000; }
+            değer+=(i64((th_p>>u64(kh))&u64(1))-i64((th_p>>u64(hh))&u64(1)))*15360;
+        } yoksa eğer tt==4 {
+            eğer (kale_ışını[hh]&h5)!=u64(0) && (kale_saldırısı(hh,(dolu(k)&~bit(kh))|bit(hh))&h5)!=u64(0) { değer+=14000; }
+            değer+=(i64((th_h>>u64(kh))&u64(1))-i64((th_h>>u64(hh))&u64(1)))*24000;
+        } yoksa eğer tt==5 {
+            değer+=(i64((th_k>>u64(kh))&u64(1))-i64((th_k>>u64(hh))&u64(1)))*43200;
+        }
+        l.değer[i]=i32(değer);
+    }
+    eğer şah_n!=0 {
+        yinele(j:=0;j<şah_n;j+=1) {
+            idx:=i64(şah_idx[j]);
+            eğer değişim_eşik(k,i64(l.hamle[idx]),-60) { l.değer[idx]=i32(i64(l.değer[idx])+18000); }
+        }
+    }
+}
 işlev sırala(a:Arayıcı,l:Hamleler,öneri:i64,kat:i64,ilk:i64) {
     şs:=liste_şs(l); eğer ilk==0 { şs.hazır=0; }
-    k:=a.konum; th:=yerel(Tehditler); th.hazır=0; sy1:=sürek_yeri(a,kat,1); sy2:=sürek_yeri(a,kat,2); sy4:=sürek_yeri(a,kat,4); sü:=gör(Sürek,a.sürek);
+    k:=a.konum; sy1:=sürek_yeri(a,kat,1); sy2:=sürek_yeri(a,kat,2); sy4:=sürek_yeri(a,kat,4); sü:=gör(Sürek,a.sürek);
 
     sıra:=k.sıra; katil1:=a.katiller[kat*2]; katil2:=a.katiller[kat*2+1]; gb:=sıra*4096;
     önceki:=seç(kat>=1,a.önceki[kat],oyun_önceki[3]); karşı:=-1;
@@ -2676,8 +4162,8 @@ işlev sırala(a:Arayıcı,l:Hamleler,öneri:i64,kat:i64,ilk:i64) {
     eğer sy2>=0 { v2=adres_ekle(adres(sü.v2),sy2*2); }
     eğer sy4>=0 { v4=adres_ekle(adres(sü.v4),sy4*2); }
     o:=1-sıra; h5:=k.bit_tahtası[o*6+5]; h45:=h5|k.bit_tahtası[o*6+4]; h2345:=h45|k.bit_tahtası[o*6+2]|k.bit_tahtası[o*6+3];
-    d:=dolu(k); tm_s:=a.tehdit_mask[kat];
-    eğer kat==0 || l.tehdit!=0 { tm_s=rakip_tehdit_maskesi(k); a.tehdit_mask[kat]=tm_s; }
+    d:=dolu(k); eğer a.th_anahtar[kat]!=(k.anahtar|u64(1)) { tehdit_doldur(a,k,kat); }
+    tm_s:=a.tehdit_mask[kat]; th_p:=a.th_piyon[kat]; th_h:=a.th_hafif[kat]; th_k:=a.th_kale[kat];
     yinele(i:=ilk;i<l.adet;i+=1) {
         h:=i64(l.hamle[i]); av:=alınan_taş(k,h); ht:=hamle_türü(h); taş:=i64(k.tahta[kaynak(h)]); değer:=0; alış:=0;
 
@@ -2694,7 +4180,10 @@ işlev sırala(a:Arayıcı,l:Hamleler,öneri:i64,kat:i64,ilk:i64) {
             kh:=kaynak(h); hh:=hedef(h);
             sj:=taş*64+hh;
             değer=2*i64(a.geçmiş[geçmiş_indis(sıra,h,tm_s)])+2*i64(i16_oku(vp,sj));
-            eğer kat<4 { değer+=i64(a.yakın_geçmiş[kat*4096+kh*64+hh])*6/(kat+1); }
+            eğer kat<4 {
+                yv:=i64(a.yakın_geçmiş[kat*4096+(h&4095)]);
+                değer+=seç(kat==0,yv*6,seç(kat==1,yv*3,seç(kat==2,yv*2,yv*3/2)));
+            }
             eğer v1!=0 { değer+=i64(i16_oku(v1,sj)); }
             eğer v2!=0 { değer+=i64(i16_oku(v2,sj)); }
             eğer v4!=0 { değer+=i64(i16_oku(v4,sj)); }
@@ -2703,13 +4192,17 @@ işlev sırala(a:Arayıcı,l:Hamleler,öneri:i64,kat:i64,ilk:i64) {
             eğer h==karşı { değer+=16000; }
             eğer şah_sorgusu(k,şs,h) && değişim_eşik(k,h,-60) { değer+=18000; }
             tt:=tür(taş);
-            eğer tt<=4 {
-                hedefler:=seç(tt==1,h2345,seç(tt<=3,h45,h5));
-                eğer hedefler!=u64(0) && (saldırı(tt,hh,(d&~bit(kh))|bit(hh),sıra)&hedefler)!=u64(0) { değer+=14000; }
+            eğer tt==1 {
+                eğer (piyon_alanı[sıra*64+hh]&h2345)!=u64(0) { değer+=14000; }
+            } yoksa eğer tt==2 {
+                eğer (at_alanı[hh]&h45)!=u64(0) { değer+=14000; }
+            } yoksa eğer tt==3 {
+                eğer (fil_ışını[hh]&h45)!=u64(0) && (fil_saldırısı(hh,(d&~bit(kh))|bit(hh))&h45)!=u64(0) { değer+=14000; }
+            } yoksa eğer tt==4 {
+                eğer (kale_ışını[hh]&h5)!=u64(0) && (kale_saldırısı(hh,(d&~bit(kh))|bit(hh))&h5)!=u64(0) { değer+=14000; }
             }
             eğer tt>=2 && tt<=5 {
-                eğer !th.hazır { tehditleri_kur(k,th); }
-                küme:=seç(tt==5,th.kale,seç(tt==4,th.hafif,th.piyon)); pay:=değişim_bedeli[tt]*48;
+                küme:=seç(tt==5,th_k,seç(tt==4,th_h,th_p)); pay:=değişim_bedeli[tt]*48;
                 eğer (küme&bit(kh))!=u64(0) { değer+=pay; }
                 eğer (küme&bit(hh))!=u64(0) { değer-=pay; }
             }
@@ -2719,28 +4212,63 @@ işlev sırala(a:Arayıcı,l:Hamleler,öneri:i64,kat:i64,ilk:i64) {
 }
 işlev sıradakini_seç(l:Hamleler,i:i64):i64 {
 
-    eniyi:=i; endeğer:=i64(l.değer[i]);
-    yinele(j:=i+1;j<l.adet;j+=1) { v:=i64(l.değer[j]); eğer v>endeğer { endeğer=v; eniyi=j; } }
-    h:=i64(l.hamle[i]); l.hamle[i]=i64(l.hamle[eniyi]); l.hamle[eniyi]=h;
-    d:=i32(l.değer[i]); l.değer[i]=i32(l.değer[eniyi]); l.değer[eniyi]=d;
-    alış:=i8(l.alış[i]); l.alış[i]=i8(l.alış[eniyi]); l.alış[eniyi]=alış; dön i64(l.hamle[i]);
-}
-işlev sıradakini_seç_tembel(k:Konum,l:Hamleler,i:i64,yalnız_iyi:i64):i64 {
-    1 iken {
-        eniyi:=i; endeğer:=i64(l.değer[i]);
-        yinele(j:=i+1;j<l.adet;j+=1) { v:=i64(l.değer[j]); eğer v>endeğer { endeğer=v; eniyi=j; } }
-        eğer yalnız_iyi && endeğer<0 { dön 0; }
-        eğer i64(l.alış[eniyi])>0 {
-            geçti:=değişim_eşik(k,i64(l.hamle[eniyi]),-45-ençok(0,endeğer-1000000)/200);
-            l.alış[eniyi]=i8(seç(geçti!=0,0,-1));
-            eğer !geçti && endeğer<90000000 {
-                l.değer[eniyi]=i32(-22000+(endeğer-1000000)/16);
-                sürdür;
-            }
-        }
+    son:=l.adet; eğer i+1>=son { dön i64(l.hamle[i]); }
+    k:=511-i; en0:=(i64(l.değer[i])<<10)|k; en1:=en0;
+    j:=i+1; k-=1;
+    j+1<son iken {
+        c0:=(i64(l.değer[j])<<10)|k;
+        c1:=(i64(l.değer[j+1])<<10)|(k-1);
+        en0=seç(c0>en0,c0,en0); en1=seç(c1>en1,c1,en1);
+        j+=2; k-=2;
+    }
+    eğer j<son {
+        c0:=(i64(l.değer[j])<<10)|k;
+        en0=seç(c0>en0,c0,en0);
+    }
+    en:=seç(en1>en0,en1,en0); eniyi:=511-(en&511);
+    eğer eniyi!=i {
         h:=i64(l.hamle[i]); l.hamle[i]=i64(l.hamle[eniyi]); l.hamle[eniyi]=h;
         d:=i32(l.değer[i]); l.değer[i]=i32(l.değer[eniyi]); l.değer[eniyi]=d;
         alış:=i8(l.alış[i]); l.alış[i]=i8(l.alış[eniyi]); l.alış[eniyi]=alış;
+    }
+    dön i64(l.hamle[i]);
+}
+işlev sıradakini_see_dene(k:Konum,l:Hamleler,eniyi:i64,endeğer:i64):i64 {
+    geçti:=değişim_eşik(k,i64(l.hamle[eniyi]),-45-ençok(0,endeğer-1000000)/200);
+    l.alış[eniyi]=i8(seç(geçti!=0,0,-1));
+    eğer !geçti && endeğer<90000000 {
+        l.değer[eniyi]=i32(-22000+(endeğer-1000000)/16);
+        dön 1;
+    }
+    dön 0;
+}
+işlev sıradakini_seç_tembel(k:Konum,l:Hamleler,i:i64,yalnız_iyi:i64):i64 {
+    son:=l.adet;
+    eğer i+1>=son && yalnız_iyi==2 { dön i64(l.hamle[i]); }
+    1 iken {
+        k0:=511-i; en0:=(i64(l.değer[i])<<10)|k0; en1:=en0;
+        j:=i+1; k0-=1;
+        j+1<son iken {
+            c0:=(i64(l.değer[j])<<10)|k0;
+            c1:=(i64(l.değer[j+1])<<10)|(k0-1);
+            en0=seç(c0>en0,c0,en0); en1=seç(c1>en1,c1,en1);
+            j+=2; k0-=2;
+        }
+        eğer j<son {
+            c0:=(i64(l.değer[j])<<10)|k0;
+            en0=seç(c0>en0,c0,en0);
+        }
+        en:=seç(en1>en0,en1,en0); eniyi:=511-(en&511);
+        eğer yalnız_iyi!=2 {
+            endeğer:=i64(l.değer[eniyi]);
+            eğer yalnız_iyi==1 && endeğer<0 { dön 0; }
+            eğer i64(l.alış[eniyi])>0 && sıradakini_see_dene(k,l,eniyi,endeğer) { sürdür; }
+        }
+        eğer eniyi!=i {
+            h:=i64(l.hamle[i]); l.hamle[i]=i64(l.hamle[eniyi]); l.hamle[eniyi]=h;
+            d:=i32(l.değer[i]); l.değer[i]=i32(l.değer[eniyi]); l.değer[eniyi]=d;
+            alış:=i8(l.alış[i]); l.alış[i]=i8(l.alış[eniyi]); l.alış[eniyi]=alış;
+        }
         dön i64(l.hamle[i]);
     }
     dön 0;
@@ -2816,46 +4344,355 @@ işlev önbellek_puanı_elli(q:Önbellek,kat:i64,elli:i64):i64 {
 }
 işlev durum_yuvası(a:Arayıcı,kat:i64):adres { dön adres_ekle(a.durumlar,kat*DURUM_BOYU); }
 işlev durum(a:Arayıcı,kat:i64):adres { dön adres_oku(adres(a.durum_adres),kat); }
+işlev kat_alışlar(a:Arayıcı,k:Konum,l:Hamleler,ilk:i64,kat:i64) {
+    eğer s8_att_etkin && a.durum_geçerli[kat]==u8(1) { taslak_alışlar_aralık_att(k,l,ilk,adres_ekle(durum(a,kat),s8_TRO)); }
+    yoksa { taslak_alışlar_aralık(k,l,ilk); }
+}
+işlev kat_sessizler(a:Arayıcı,k:Konum,l:Hamleler,ilk:i64,kat:i64) {
+    eğer s8_att_etkin && a.durum_geçerli[kat]==u8(1) { taslak_sessizler_aralık_att(k,l,ilk,adres_ekle(durum(a,kat),s8_TRO)); }
+    yoksa { taslak_sessizler_aralık(k,l,ilk); }
+}
+işlev kat_yasallaştır_şahsız(a:Arayıcı,k:Konum,l:Hamleler,ilk:i64,atla:i64,çivililer:u64,kat:i64) {
+    tm_var:=a.th_anahtar[kat]==(k.anahtar|u64(1));
+    yasallaştır_şahsız_aralık(k,l,ilk,atla,çivililer,tm_var,seç(tm_var,a.tehdit_mask[kat],u64(0)));
+}
+işlev kat_şahsız_yasal_var(a:Arayıcı,k:Konum,kat:i64):i64 {
+    eğer a.th_anahtar[kat]==(k.anahtar|u64(1)) && (şah_alanı[k.şah[k.sıra]]&~k.renkler[k.sıra]&~a.tehdit_mask[kat])!=u64(0) { dön 1; }
+    dön şahsız_yasal_var(k);
+}
 
-işlev değerlendir(a:Arayıcı,kat:i64):i64 {
-    yer:adres:=0; k:=a.konum; t0:u64:=0; t1:u64:=0; t2:u64:=0; t3:u64:=0; damga:=0;
-    eğer a.değer_belleği!=0 {
-        yer=adres_ekle(a.değer_belleği,i64(k.anahtar&u64(DEĞER_YUVA-1))*boyut(DeğerYuva));
-        damga=değer_nesli*4+k.sıra+1;
-
-        fil:=k.bit_tahtası[3]|k.bit_tahtası[9]; vezir:=k.bit_tahtası[5]|k.bit_tahtası[11]; şah:=k.bit_tahtası[6]|k.bit_tahtası[12];
-        t0=k.renkler[1]; t1=k.bit_tahtası[1]|k.bit_tahtası[7]|fil|vezir;
-        t2=k.bit_tahtası[2]|k.bit_tahtası[8]|fil|şah; t3=k.bit_tahtası[4]|k.bit_tahtası[10]|vezir|şah;
-        e:=gör(DeğerYuva,yer);
-        eğer i64(e.damga)==damga && e.tahta[0]==t0 && e.tahta[1]==t1 && e.tahta[2]==t2 && e.tahta[3]==t3 { dön i64(e.puan); }
+işlev s8_değeri_netv5(a:Arayıcı,k:Konum,d:adres,kat:i64):i64 {
+    x:=yerel_dizi(u8,1024); indis:=yerel_dizi(u16,264);
+    ek_ptr0:=yerel_dizi(u64,128); ek_ptr1:=yerel_dizi(u64,128);
+    pw:=yerel_dizi(u64,6); pb:=yerel_dizi(u64,6);
+    z:=yerel_dizi(i32,32); h1:=yerel_dizi(u8,64); h2:=yerel_dizi(u8,32);
+    bk_b:=s8_BK; ctx:=s8_ctx; h:=s8_ph; rk:=s8_RK;
+    att:=adres_ekle(d,s8_TRO);
+    wp:=k.bit_tahtası[1]; bp:=k.bit_tahtası[7];
+    p0:=((wp<<u64(7))&u64(0x7f7f7f7f7f7f7f7f))|((wp<<u64(9))&u64(0xfefefefefefefefe));
+    p1:=((bp>>u64(9))&u64(0x7f7f7f7f7f7f7f7f))|((bp>>u64(7))&u64(0xfefefefefefefefe));
+    mn0:=k.bit_tahtası[2]|k.bit_tahtası[3]; r0b:=k.bit_tahtası[4]; q0b:=k.bit_tahtası[5];
+    hf0:=p0|s8_saldırı_birleştir(att,mn0);
+    kl0:=hf0|s8_saldırı_birleştir(att,r0b);
+    a0m:=kl0|s8_saldırı_birleştir(att,q0b)|şah_alanı[k.şah[0]];
+    mn1:=k.bit_tahtası[8]|k.bit_tahtası[9]; r1b:=k.bit_tahtası[10]; q1b:=k.bit_tahtası[11];
+    hf1:=p1|s8_saldırı_birleştir(att,mn1);
+    kl1:=hf1|s8_saldırı_birleştir(att,r1b);
+    a1m:=kl1|s8_saldırı_birleştir(att,q1b)|şah_alanı[k.şah[1]];
+    p0s:=k.sıra; p1s:=1-p0s;
+    eğer p0s==0 {
+        a.th_piyon[kat]=p1; a.th_hafif[kat]=hf1; a.th_kale[kat]=kl1; a.tehdit_mask[kat]=a1m;
+    } yoksa {
+        a.th_piyon[kat]=p0; a.th_hafif[kat]=hf0; a.th_kale[kat]=kl0; a.tehdit_mask[kat]=a0m;
     }
-    q:=kat; a.durum_geçerli[q]==u8(0) iken { q-=1; }
-    q<kat iken {
+    a.th_anahtar[kat]=k.anahtar|u64(1);
+    g01:=((mn0&p1)|(r0b&hf1)|(q0b&kl1))|((mn1&p0)|(r1b&hf0)|(q1b&kl0));
+    g23:=((k.renkler[0]&~k.bit_tahtası[6])&a1m&~a0m)|((k.renkler[1]&~k.bit_tahtası[12])&a0m&~a1m);
+    a0:=adres_ekle(d,p0s*bk_b); a1:=adres_ekle(d,p1s*bk_b);
+    x0:=adres(x); x1:=adres_ekle(x0,512);
+    tab:=adres(s8_indis_tablo);
+    çev0:=(p0s*56)^(i64(i32_oku(a0,ctx))&7); çev1:=(p1s*56)^(i64(i32_oku(a1,ctx))&7);
+    iki_hat:=!s8_tek_hat; dört_hat:=rk>128;
+    ne:=0;
+    eğer (g01|g23)!=u64(0) {
+        hb0:=adres_ekle(ağ,s8_REL+s8_HB*rk);
+        pt0:=p0s*16; pt1:=p1s*16; rk2:=rk*2;
+        bb:=g01;
+        bb!=u64(0) iken {
+            s:=ilk_bit(i64(bb)); bb&=bb-u64(1); t:=i64(k.tahta[s]);
+            w0:=adres_ekle(hb0,(tr_s_t[pt0+t]+(s^çev0))*rk2);
+            w1:=adres_ekle(hb0,(tr_s_t[pt1+t]+(s^çev1))*rk2);
+            öngetir(w0); öngetir(w1);
+            eğer iki_hat { öngetir(adres_ekle(w0,64)); öngetir(adres_ekle(w1,64)); }
+            eğer dört_hat { öngetir(adres_ekle(w0,128)); öngetir(adres_ekle(w1,128)); }
+            adres_yaz(adres(ek_ptr0),ne,w0); adres_yaz(adres(ek_ptr1),ne,w1); ne+=1;
+        }
+        hb1:=adres_ekle(hb0,rk); bb=g23;
+        bb!=u64(0) iken {
+            s:=ilk_bit(i64(bb)); bb&=bb-u64(1); t:=i64(k.tahta[s]);
+            w0:=adres_ekle(hb1,(tr_s_t[pt0+t]+(s^çev0))*rk2);
+            w1:=adres_ekle(hb1,(tr_s_t[pt1+t]+(s^çev1))*rk2);
+            öngetir(w0); öngetir(w1);
+            eğer iki_hat { öngetir(adres_ekle(w0,64)); öngetir(adres_ekle(w1,64)); }
+            eğer dört_hat { öngetir(adres_ekle(w0,128)); öngetir(adres_ekle(w1,128)); }
+            adres_yaz(adres(ek_ptr0),ne,w0); adres_yaz(adres(ek_ptr1),ne,w1); ne+=1;
+        }
+    }
+    eğer s8_piyon_yapı {
+        s8_piyon_bayrakları(wp,bp,dolu(k),adres(pw),adres(pb));
+        hb5:=adres_ekle(ağ,s8_REL+s8_HB5*rk);
+        yinele(f:=0;f<6;f+=1) {
+            bb:=pw[f]&u64(0x00ffffffffffff00);
+            bb!=u64(0) iken {
+                s:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+                w0:=adres_ekle(hb5,((p0s*48+((s^çev0)-8))*6+f)*rk);
+                w1:=adres_ekle(hb5,((p1s*48+((s^çev1)-8))*6+f)*rk);
+                öngetir(w0); öngetir(w1);
+                eğer iki_hat { öngetir(adres_ekle(w0,64)); öngetir(adres_ekle(w1,64)); }
+                eğer dört_hat { öngetir(adres_ekle(w0,128)); öngetir(adres_ekle(w1,128)); }
+                adres_yaz(adres(ek_ptr0),ne,w0); adres_yaz(adres(ek_ptr1),ne,w1); ne+=1;
+            }
+            bb=pb[f]&u64(0x00ffffffffffff00);
+            bb!=u64(0) iken {
+                s:=ilk_bit(i64(bb)); bb&=bb-u64(1);
+                w0:=adres_ekle(hb5,((p1s*48+((s^çev0)-8))*6+f)*rk);
+                w1:=adres_ekle(hb5,((p0s*48+((s^çev1)-8))*6+f)*rk);
+                öngetir(w0); öngetir(w1);
+                eğer iki_hat { öngetir(adres_ekle(w0,64)); öngetir(adres_ekle(w1,64)); }
+                eğer dört_hat { öngetir(adres_ekle(w0,128)); öngetir(adres_ekle(w1,128)); }
+                adres_yaz(adres(ek_ptr0),ne,w0); adres_yaz(adres(ek_ptr1),ne,w1); ne+=1;
+            }
+        }
+    }
+    pc:=enaz(7,(bit_say(i64(dolu(k)))-1)>>2);
+    bk:=seç(s8_yığın==32,(seç(seç(p0s==0,q0b,q1b)!=u64(0),2,0)|seç(seç(p0s==0,q1b,q0b)!=u64(0),1,0))*8+pc,pc);
+    adet:=0;
+    adet=çarp_kırp_indis4_i16_u8(adres_ekle(x0,h),adres_ekle(a0,h*4),adres_ekle(a0,(512+h)*2),512-h,adres(indis),tab,h>>2);
+    adet+=çarp_kırp_indis4_i16_u8(adres_ekle(x1,h),adres_ekle(a1,h*4),adres_ekle(a1,(512+h)*2),512-h,adres_ekle(adres(indis),adet*2),tab,(512+h)>>2);
+    eğer ne!=0 {
+        adet+=satır_çarp_kırp_indis4_i8_i16_u8(x0,a0,h,adres_ekle(adres(indis),adet*2),tab,0,adres(ek_ptr0),ne);
+        adet+=satır_çarp_kırp_indis4_i8_i16_u8(x1,a1,h,adres_ekle(adres(indis),adet*2),tab,128,adres(ek_ptr1),ne);
+    } yoksa {
+        adet+=çarp_kırp_indis4_i16_u8(x0,a0,adres_ekle(a0,h*2),h,adres_ekle(adres(indis),adet*2),tab,0);
+        adet+=çarp_kırp_indis4_i16_u8(x1,a1,adres_ekle(a1,h*2),h,adres_ekle(adres(indis),adet*2),tab,128);
+    }
+    eğer T_ÖNPAKET_AVX2 && s8_çift_etkin {
+        seyrek_karma_indis_u8_i8_i32(adres(z),x0,adres_ekle(adres(s8_karma_ptr),bk*2048),adres_ekle(ağ,s8_B1+bk*128),1024,32,adres(indis),adet);
+        kırp_çift_i32_u8(adres(h1),adres(z),32,6);
+        yoğun_çift_u8_i16_i32(adres(z),adres(h1),adres_ekle(adres(s8_w2ç),bk*2048),adres_ekle(ağ,s8_B2+bk*64),64,16);
+        kırp_çift_i32_u8(adres(h2),adres(z),16,6);
+    } yoksa {
+        seyrek_blok_indis_u8_i8_i32(adres(z),x0,adres_ekle(adres(s8_w1g),bk*32768),adres_ekle(ağ,s8_B1+bk*128),1024,32,adres(indis),adet);
+        kırp_çift_i32_u8(adres(h1),adres(z),32,6);
+        eğer kn_blok_etkin {
+            yoğun_blok_u8_i8_i32(adres(z),adres(h1),adres_ekle(adres(s8_w2p),bk*1024),adres_ekle(adres(s8_b2p),bk*64),64,16);
+            kırp_çift_i32_u8(adres(h2),adres(z),16,6);
+        } yoksa {
+            kn_baş(adres(h2),adres(h1),adres_ekle(ağ,s8_W2+bk*1024),adres_ekle(ağ,s8_B2+bk*64),64,16);
+        }
+    }
+    zv:=i64(nokta_u8_i8_i32(adres(h2),adres_ekle(ağ,s8_WO+bk*32),32))+i64(i32_oku(adres_ekle(ağ,s8_BO),bk))+
+        32*(i64(i32_oku(a0,512+bk))-i64(i32_oku(a1,512+bk)));
+    cp:=enaz(24000,ençok(-24000,zv*400/(255*64)));
+    dön enaz(24000,ençok(-24000,cp*570/400));
+}
 
+işlev s8_değeri_netv4(a:Arayıcı,k:Konum,d:adres,kat:i64):i64 {
+    x:=yerel_dizi(u8,1024); indis:=yerel_dizi(u16,264);
+    ek_ptr0:=yerel_dizi(u64,64); ek_ptr1:=yerel_dizi(u64,64);
+    z:=yerel_dizi(i32,32); h1:=yerel_dizi(u8,64); h2:=yerel_dizi(u8,32);
+    att:=adres_ekle(d,4224);
+    wp:=k.bit_tahtası[1]; bp:=k.bit_tahtası[7];
+    p0:=((wp<<u64(7))&u64(0x7f7f7f7f7f7f7f7f))|((wp<<u64(9))&u64(0xfefefefefefefefe));
+    p1:=((bp>>u64(9))&u64(0x7f7f7f7f7f7f7f7f))|((bp>>u64(7))&u64(0xfefefefefefefefe));
+    mn0:=k.bit_tahtası[2]|k.bit_tahtası[3]; r0b:=k.bit_tahtası[4]; q0b:=k.bit_tahtası[5];
+    hf0:=p0|s8_saldırı_birleştir(att,mn0);
+    kl0:=hf0|s8_saldırı_birleştir(att,r0b);
+    a0m:=kl0|s8_saldırı_birleştir(att,q0b)|şah_alanı[k.şah[0]];
+    mn1:=k.bit_tahtası[8]|k.bit_tahtası[9]; r1b:=k.bit_tahtası[10]; q1b:=k.bit_tahtası[11];
+    hf1:=p1|s8_saldırı_birleştir(att,mn1);
+    kl1:=hf1|s8_saldırı_birleştir(att,r1b);
+    a1m:=kl1|s8_saldırı_birleştir(att,q1b)|şah_alanı[k.şah[1]];
+    p0s:=k.sıra; p1s:=1-p0s;
+    eğer p0s==0 {
+        a.th_piyon[kat]=p1; a.th_hafif[kat]=hf1; a.th_kale[kat]=kl1; a.tehdit_mask[kat]=a1m;
+    } yoksa {
+        a.th_piyon[kat]=p0; a.th_hafif[kat]=hf0; a.th_kale[kat]=kl0; a.tehdit_mask[kat]=a0m;
+    }
+    a.th_anahtar[kat]=k.anahtar|u64(1);
+    g01:=((mn0&p1)|(r0b&hf1)|(q0b&kl1))|((mn1&p0)|(r1b&hf0)|(q1b&kl0));
+    g23:=((k.renkler[0]&~k.bit_tahtası[6])&a1m&~a0m)|((k.renkler[1]&~k.bit_tahtası[12])&a0m&~a1m);
+    a0:=adres_ekle(d,p0s*2112); a1:=adres_ekle(d,p1s*2112);
+    x0:=adres(x); x1:=adres_ekle(x0,512);
+    tab:=adres(s8_indis_tablo);
+    ne:=0;
+    eğer (g01|g23)!=u64(0) {
+        hb0:=adres_ekle(ağ,s8_REL+s8_HB*128);
+        çev0:=(p0s*56)^(i64(i32_oku(a0,520))&7); çev1:=(p1s*56)^(i64(i32_oku(a1,520))&7);
+        pt0:=p0s*16; pt1:=p1s*16; iki_hat:=!s8_tek_hat;
+        bb:=g01;
+        bb!=u64(0) iken {
+            s:=ilk_bit(i64(bb)); bb&=bb-u64(1); t:=i64(k.tahta[s]);
+            w0:=adres_ekle(hb0,(tr_s_t[pt0+t]+(s^çev0))*256);
+            w1:=adres_ekle(hb0,(tr_s_t[pt1+t]+(s^çev1))*256);
+            öngetir(w0); öngetir(w1);
+            eğer iki_hat { öngetir(adres_ekle(w0,64)); öngetir(adres_ekle(w1,64)); }
+            adres_yaz(adres(ek_ptr0),ne,w0); adres_yaz(adres(ek_ptr1),ne,w1); ne+=1;
+        }
+        hb1:=adres_ekle(hb0,128); bb=g23;
+        bb!=u64(0) iken {
+            s:=ilk_bit(i64(bb)); bb&=bb-u64(1); t:=i64(k.tahta[s]);
+            w0:=adres_ekle(hb1,(tr_s_t[pt0+t]+(s^çev0))*256);
+            w1:=adres_ekle(hb1,(tr_s_t[pt1+t]+(s^çev1))*256);
+            öngetir(w0); öngetir(w1);
+            eğer iki_hat { öngetir(adres_ekle(w0,64)); öngetir(adres_ekle(w1,64)); }
+            adres_yaz(adres(ek_ptr0),ne,w0); adres_yaz(adres(ek_ptr1),ne,w1); ne+=1;
+        }
+    }
+    bk:=enaz(7,(bit_say(i64(dolu(k)))-1)>>2);
+    adet:=0;
+    adet=çarp_kırp_indis4_i16_u8(adres_ekle(x0,64),adres_ekle(a0,256),adres_ekle(a0,1152),448,adres(indis),tab,16);
+    adet+=çarp_kırp_indis4_i16_u8(adres_ekle(x1,64),adres_ekle(a1,256),adres_ekle(a1,1152),448,adres_ekle(adres(indis),adet*2),tab,144);
+    eğer ne!=0 {
+        adet+=satır_çarp_kırp_indis4_i8_i16_u8(x0,a0,64,adres_ekle(adres(indis),adet*2),tab,0,adres(ek_ptr0),ne);
+        adet+=satır_çarp_kırp_indis4_i8_i16_u8(x1,a1,64,adres_ekle(adres(indis),adet*2),tab,128,adres(ek_ptr1),ne);
+    } yoksa {
+        adet+=çarp_kırp_indis4_i16_u8(x0,a0,adres_ekle(a0,128),64,adres_ekle(adres(indis),adet*2),tab,0);
+        adet+=çarp_kırp_indis4_i16_u8(x1,a1,adres_ekle(a1,128),64,adres_ekle(adres(indis),adet*2),tab,128);
+    }
+    eğer T_ÖNPAKET_AVX2 && s8_çift_etkin {
+        seyrek_karma_indis_u8_i8_i32(adres(z),x0,adres_ekle(adres(s8_karma_ptr),bk*2048),adres_ekle(ağ,s8_B1+bk*128),1024,32,adres(indis),adet);
+        kırp_çift_i32_u8(adres(h1),adres(z),32,6);
+        yoğun_çift_u8_i16_i32(adres(z),adres(h1),adres_ekle(adres(s8_w2ç),bk*2048),adres_ekle(ağ,s8_B2+bk*64),64,16);
+        kırp_çift_i32_u8(adres(h2),adres(z),16,6);
+    } yoksa {
+        seyrek_blok_indis_u8_i8_i32(adres(z),x0,adres_ekle(adres(s8_w1g),bk*32768),adres_ekle(ağ,s8_B1+bk*128),1024,32,adres(indis),adet);
+        kırp_çift_i32_u8(adres(h1),adres(z),32,6);
+        eğer kn_blok_etkin {
+            yoğun_blok_u8_i8_i32(adres(z),adres(h1),adres_ekle(adres(s8_w2p),bk*1024),adres_ekle(adres(s8_b2p),bk*64),64,16);
+            kırp_çift_i32_u8(adres(h2),adres(z),16,6);
+        } yoksa {
+            kn_baş(adres(h2),adres(h1),adres_ekle(ağ,s8_W2+bk*1024),adres_ekle(ağ,s8_B2+bk*64),64,16);
+        }
+    }
+    zv:=i64(nokta_u8_i8_i32(adres(h2),adres_ekle(ağ,s8_WO+bk*32),32))+i64(i32_oku(adres_ekle(ağ,s8_BO),bk))+
+        32*(i64(i32_oku(a0,512+bk))-i64(i32_oku(a1,512+bk)));
+    cp:=enaz(24000,ençok(-24000,zv*400/(255*64)));
+    dön enaz(24000,ençok(-24000,cp*ARAMA_KN_ÖLÇEĞİ/400));
+}
+
+işlev değerlendir_zincir(a:Arayıcı,kat:i64,q:i64) {
+    k:=a.konum;
+    q<kat && a.izler[q].adet==0 && !s8_hata iken {
+        adres_yaz(adres(a.durum_adres),q+1,durum(a,q));
+        a.durum_geçerli[q+1]=u8(1); q+=1;
+    }
+    eğer q==kat { dön 0; }
+    eğer q+1==kat {
+        y:=durum_yuvası(a,kat); adres_yaz(adres(a.durum_adres),kat,y);
+        ağ_güncelle_arama(y,durum(a,q),a.izler[q],a,adres(k.tahta),adres(k.bit_tahtası));
+        a.durum_geçerli[kat]=u8(1); dön 0;
+    }
+    eğer a.durum_geçerli[kat-1]==u8(0) && s8_att_etkin {
+        gm:=yerel(İz); gm.adet=0; sığdı:=1;
+        yinele(m:=q;m<kat;m+=1) {
+            g:=a.izler[m];
+            yinele(i:=0;i<g.adet;i+=1) {
+                sq:=g.kare[i]; ep:=g.taş[i]; yp:=g.yeni[i];
+                bul:=-1;
+                yinele(j:=0;j<gm.adet;j+=1) { eğer gm.kare[j]==sq { bul=j; kır; } }
+                eğer bul>=0 {
+                    eğer gm.taş[bul]==yp {
+                        gm.adet-=1;
+                        eğer bul<gm.adet { gm.kare[bul]=gm.kare[gm.adet]; gm.taş[bul]=gm.taş[gm.adet]; gm.yeni[bul]=gm.yeni[gm.adet]; }
+                    } yoksa { gm.yeni[bul]=yp; }
+                } yoksa eğer gm.adet<4 {
+                    gm.kare[gm.adet]=sq; gm.taş[gm.adet]=ep; gm.yeni[gm.adet]=yp; gm.adet+=1;
+                } yoksa { sığdı=0; kır; }
+            }
+            eğer !sığdı { kır; }
+        }
+        eğer sığdı {
+            a.durum_geçerli[kat-1]=u8(2);
+            eğer gm.adet==0 && !s8_hata { adres_yaz(adres(a.durum_adres),kat,durum(a,q)); }
+            yoksa {
+                gm.dolu=dolu(k); gm.şah[0]=u8(k.şah[0]); gm.şah[1]=u8(k.şah[1]);
+                y:=durum_yuvası(a,kat); adres_yaz(adres(a.durum_adres),kat,y);
+                ağ_güncelle_arama(y,durum(a,q),gm,a,adres(k.tahta),adres(k.bit_tahtası));
+            }
+            a.durum_geçerli[kat]=u8(1); dön 0;
+        }
+    }
+    tb:=yerel_dizi(u8,64); bbb:=yerel_dizi(u64,13);
+    bellek_kopyala(adres(tb),adres(k.tahta),64);
+    bellek_kopyala(adres(bbb),adres(k.bit_tahtası),104);
+    yinele(m:=kat-1;m>q;m-=1) {
+        gm:=a.izler[m];
+        yinele(i:=gm.adet-1;i>=0;i-=1) {
+            sq:=i64(gm.kare[i]); yp:=i64(gm.yeni[i]); ep:=i64(gm.taş[i]);
+            tb[sq]=u8(ep); b:=bit(sq);
+            eğer yp!=0 { bbb[yp]^=b; }
+            eğer ep!=0 { bbb[ep]^=b; }
+        }
+    }
+    q<kat iken {
         eğer a.izler[q].adet==0 && !s8_hata { adres_yaz(adres(a.durum_adres),q+1,durum(a,q)); }
         yoksa {
             y:=durum_yuvası(a,q+1); adres_yaz(adres(a.durum_adres),q+1,y);
-            ağ_güncelle_arama(y,durum(a,q),a.izler[q],a,seç(q+1==kat,adres(a.konum.bit_tahtası),0));
+            eğer q+1==kat { ağ_güncelle_arama(y,durum(a,q),a.izler[q],a,adres(k.tahta),adres(k.bit_tahtası)); }
+            yoksa { ağ_güncelle_arama(y,durum(a,q),a.izler[q],a,adres(tb),adres(bbb)); }
         }
         a.durum_geçerli[q+1]=u8(1); q+=1;
+        eğer q<kat {
+            gn:=a.izler[q];
+            yinele(i:=0;i<gn.adet;i+=1) {
+                sq:=i64(gn.kare[i]); ep:=i64(gn.taş[i]); yp:=i64(gn.yeni[i]);
+                tb[sq]=u8(yp); b:=bit(sq);
+                eğer ep!=0 { bbb[ep]^=b; }
+                eğer yp!=0 { bbb[yp]^=b; }
+            }
+        }
     }
-    puan:=arama_ağ_değeri(a.konum,durum(a,kat));
+}
+
+işlev değerlendir(a:Arayıcı,kat:i64):i64 {
+    yer:adres:=0; idx:=0; k:=a.konum; damga:=0; tag:=0;
+    eğer a.değer_belleği!=0 {
+        idx=i64(k.anahtar&u64(DEĞER_YUVA-1));
+        damga=değer_nesli*4+k.sıra+1;
+        tag=i64(((k.anahtar>>u64(56))^u64(damga))&u64(255))|1;
+        yer=adres_ekle(a.değer_belleği,((DEĞER_YUVA+63)&~63)+idx*boyut(DeğerYuva));
+        eğer i64(bayt_oku(a.değer_belleği,idx))==tag {
+            e:=gör(DeğerYuva,yer);
+            eğer i64(e.damga)==damga {
+                fil:=k.bit_tahtası[3]|k.bit_tahtası[9]; vezir:=k.bit_tahtası[5]|k.bit_tahtası[11]; şah:=k.bit_tahtası[6]|k.bit_tahtası[12];
+                eğer e.tahta[0]==k.renkler[1] && e.tahta[1]==(k.bit_tahtası[1]|k.bit_tahtası[7]|fil|vezir) &&
+                     e.tahta[2]==(k.bit_tahtası[2]|k.bit_tahtası[8]|fil|şah) && e.tahta[3]==(k.bit_tahtası[4]|k.bit_tahtası[10]|vezir|şah) {
+                    dön i64(e.puan);
+                }
+            }
+        }
+    }
+    q:=kat; a.durum_geçerli[q]!=u8(1) iken { q-=1; }
+    eğer q+1==kat {
+        eğer a.izler[q].adet==0 && !s8_hata { adres_yaz(adres(a.durum_adres),kat,durum(a,q)); }
+        yoksa {
+            y:=durum_yuvası(a,kat); adres_yaz(adres(a.durum_adres),kat,y);
+            eğer s8_netv4_hızlı { s8_güncelle_netv4(y,durum(a,q),a.izler[q],a.yenileme,adres(k.tahta),adres(k.bit_tahtası)); }
+            yoksa eğer s8_netv5_hızlı { s8_güncelle_netv5(y,durum(a,q),a.izler[q],a.yenileme,adres(k.tahta),adres(k.bit_tahtası)); }
+            yoksa { ağ_güncelle_arama(y,durum(a,q),a.izler[q],a,adres(k.tahta),adres(k.bit_tahtası)); }
+        }
+        a.durum_geçerli[kat]=u8(1);
+    } yoksa eğer q<kat {
+        değerlendir_zincir(a,kat,q);
+    }
+    puan:=seç(s8_netv4_değer,s8_değeri_netv4(a,k,durum(a,kat),kat),seç(s8_netv5_değer,s8_değeri_netv5(a,k,durum(a,kat),kat),arama_ağ_değeri(k,durum(a,kat))));
     eğer yer!=0 {
-        e:=gör(DeğerYuva,yer); e.tahta[0]=t0; e.tahta[1]=t1; e.tahta[2]=t2; e.tahta[3]=t3; e.damga=i32(damga); e.puan=i32(puan);
+        fil:=k.bit_tahtası[3]|k.bit_tahtası[9]; vezir:=k.bit_tahtası[5]|k.bit_tahtası[11]; şah:=k.bit_tahtası[6]|k.bit_tahtası[12];
+        e:=gör(DeğerYuva,yer);
+        e.tahta[0]=k.renkler[1]; e.tahta[1]=k.bit_tahtası[1]|k.bit_tahtası[7]|fil|vezir;
+        e.tahta[2]=k.bit_tahtası[2]|k.bit_tahtası[8]|fil|şah; e.tahta[3]=k.bit_tahtası[4]|k.bit_tahtası[10]|vezir|şah;
+        e.damga=i32(damga); e.puan=i32(puan); bayt_yaz(a.değer_belleği,idx,tag);
     }
     dön puan;
 }
 işlev kat_tehditte(a:Arayıcı,k:Konum,kat:i64):i64 {
-    üst:=k.anahtar&~u64(3); v:=a.şah_önbellek[kat];
-    eğer (v&~u64(1))==(üst|u64(2)) { dön i64(v&u64(1)); }
-    t:=şah_tehditte(k); a.şah_önbellek[kat]=üst|u64(2|t); dön t;
+    üst:=(k.anahtar&~u64(3))|u64(2); v:=a.şah_önbellek[kat]^üst;
+    eğer v<=u64(1) { dön i64(v); }
+    t:=şah_tehditte(k); a.şah_önbellek[kat]=üst|u64(t); dön t;
+}
+işlev hamle_yap_sessiz(a:Arayıcı,k:Konum,h:i64,g:İz,kat:i64) {
+    a.taş_izi[kat+1]=i64(k.tahta[kaynak(h)]); a.önceki_av[kat+1]=alınan_taş(k,h); a.önceki[kat+1]=h;
+    ilerle(k,h,g);
+    eğer a.değer_belleği!=0 { öngetir(adres_ekle(a.değer_belleği,i64(k.anahtar&u64(DEĞER_YUVA-1)))); }
+    a.durum_geçerli[kat+1]=u8(0); a.şah_önbellek[kat+1]=u64(0); a.th_anahtar[kat+1]=u64(0);
 }
 işlev hamle_yap(a:Arayıcı,k:Konum,h:i64,g:İz,kat:i64) {
     a.taş_izi[kat+1]=i64(k.tahta[kaynak(h)]); a.önceki_av[kat+1]=alınan_taş(k,h); a.önceki[kat+1]=h;
-    ilerle(k,h,g); a.durum_geçerli[kat+1]=u8(0); a.şah_önbellek[kat+1]=u64(0);
-    öngetir(adres_ekle(ortak_bellek,i64(çarp_yüksek_u64(k.anahtar,u64(bellek_kümesi)))*boyut(ÖnbellekKümesi)));
-    eğer a.değer_belleği!=0 { öngetir(adres_ekle(a.değer_belleği,i64(k.anahtar&u64(DEĞER_YUVA-1))*boyut(DeğerYuva))); }
+    ilerle(k,h,g);
+    eğer a.değer_belleği!=0 { öngetir(adres_ekle(a.değer_belleği,i64(k.anahtar&u64(DEĞER_YUVA-1)))); }
     eğer a.sürek!=0 { öngetir(adres_ekle(adres(gör(Sürek,a.sürek).piyon),piyon_yeri(k)*2)); }
+    a.durum_geçerli[kat+1]=u8(0); a.şah_önbellek[kat+1]=u64(0); a.th_anahtar[kat+1]=u64(0);
 }
 
 işlev sessiz_ara(a:Arayıcı,alfa:i64,beta:i64,kat:i64):i64 {
@@ -2885,7 +4722,7 @@ işlev sessiz_ara(a:Arayıcı,alfa:i64,beta:i64,kat:i64):i64 {
         eğer eş && mutlak(tt_puan)<TB_KAZANÇ-AZAMİ_KAT && (q.sınır==1 || (q.sınır==2 && tt_puan>eniyi) || (q.sınır==3 && tt_puan<eniyi)) { eniyi=tt_puan; }
         eğer eniyi>=beta {
 
-            eğer !şahsız_yasal_var(k) { dön 0; }
+            eğer !kat_şahsız_yasal_var(a,k,kat) { dön 0; }
             eğer budama && mutlak(eniyi)<24000 && mutlak(beta)<24000 { eniyi=(eniyi+beta)/2; }
             dön eniyi;
         }
@@ -2908,10 +4745,10 @@ işlev sessiz_ara(a:Arayıcı,alfa:i64,beta:i64,kat:i64):i64 {
             l.alış[0]=i8(seç(av0!=0 && ht0<4 && değişim_bedeli[av0]<değişim_bedeli[tür(taş0)],1,0));
             l.tehdit=0;
         } yoksa {
-            taslak_alışlar_aralık(k,l,0);
-            yasallaştır_şahsız_aralık(k,l,0,0,şahsız_çivililer(k));
+            kat_alışlar(a,k,l,0,kat);
+            kat_yasallaştır_şahsız(a,k,l,0,0,şahsız_çivililer(k),kat);
 
-            eğer l.adet==0 && !şahsız_yasal_var(k) { dön 0; }
+            eğer l.adet==0 && !kat_şahsız_yasal_var(a,k,kat) { dön 0; }
             sırala_alış(a,l,0,0);
         }
     }
@@ -2926,8 +4763,8 @@ işlev sessiz_ara(a:Arayıcı,alfa:i64,beta:i64,kat:i64):i64 {
                 sırala(a,l,öneri,kat,1);
             } yoksa {
 
-                taslak_alışlar_aralık(k,l,0);
-                yasallaştır_şahsız_aralık(k,l,0,0,şahsız_çivililer(k));
+                kat_alışlar(a,k,l,0,kat);
+                kat_yasallaştır_şahsız(a,k,l,0,0,şahsız_çivililer(k),kat);
                 yinele(j:=0;j<l.adet;j+=1) { eğer i64(l.hamle[j])==öneri { x:=i64(l.hamle[0]); l.hamle[0]=öneri; l.hamle[j]=x; kır; } }
                 sırala_alış(a,l,0,1);
             }
@@ -2956,7 +4793,7 @@ işlev sessiz_ara(a:Arayıcı,alfa:i64,beta:i64,kat:i64):i64 {
             }
         }
         kh:=kaynak(h); hh:=hedef(h); tt:=tür(i64(k.tahta[kh]));
-        hamle_yap(a,k,h,g,kat);
+        hamle_yap_sessiz(a,k,h,g,kat);
         eğer ht==0 && şs.hazır && !şs.özel {
             şv:=(şs.hedef[tt]&bit(hh))!=u64(0) || ((şs.açan&bit(kh))!=u64(0) && (aynı_hat[şs.şah*64+kh]&bit(hh))==u64(0));
             a.şah_önbellek[kat+1]=(k.anahtar&~u64(3))|u64(2|şv);
@@ -2977,7 +4814,155 @@ işlev sessiz_ara(a:Arayıcı,alfa:i64,beta:i64,kat:i64):i64 {
         }
     }
     eğer budama && eniyi>beta && mutlak(eniyi)<24000 && mutlak(beta)<24000 { eniyi=(eniyi+beta)/2; }
+    eğer budama && !tehdit && k.elli<=24 && mutlak(eniyi)<TB_KAZANÇ-AZAMİ_KAT && !(eniyi_hamle!=0 && (alınan_taş(k,eniyi_hamle)!=0 || hamle_türü(eniyi_hamle)>=4)) && !(eniyi>=beta && eniyi<=öz) && !(eniyi_hamle==0 && eniyi>=öz) { düzeltme_yaz(a,k,eniyi-öz,1,kat); }
     önbelleğe_yaz(a,k,0,seç(eniyi>=beta,2,3),eniyi,eniyi_hamle,ham,kat,tt_pv);
+    dön eniyi;
+}
+işlev ara_probcut(a:Arayıcı,beta:i64,pc_beta:i64,öz:i64,ham:i64,öneri:i64,pak:i64):i64 {
+    kat:=pak&255; derinlik:=(pak>>8)&255; kesen:=(pak>>16)&1; tt_alış:=(pak>>17)&1; tt_pv:=(pak>>18)&1; gelişen:=(pak>>19)&1;
+    k:=a.konum; pc_d:=ençok(0,derinlik-3-seç(gelişen,1,0)-seç(kesen,1,0));
+    pl:=kat_listesi(a,kat); pg:=a.izler[kat]; pc_eşik:=(pc_beta-öz)*5/12;
+    pc_önden:=tt_alış && tek_hamle_yasal(k,öneri,0);
+    eğer pc_önden { pl.adet=1; pl.hamle[0]=öneri; pl.değer[0]=i32(100000000); pl.alış[0]=i8(0); }
+    yoksa { kat_alışlar(a,k,pl,0,kat); kat_yasallaştır_şahsız(a,k,pl,0,0,şahsız_çivililer(k),kat); sırala_alış(a,pl,0,0); }
+    yinele(i:=0;i<pl.adet || pc_önden;i+=1) {
+        eğer pc_önden && i==1 {
+            pc_önden=0;
+            kat_alışlar(a,k,pl,0,kat); kat_yasallaştır_şahsız(a,k,pl,0,0,şahsız_çivililer(k),kat);
+            yinele(j:=0;j<pl.adet;j+=1) { eğer i64(pl.hamle[j])==öneri { x:=i64(pl.hamle[0]); pl.hamle[0]=öneri; pl.hamle[j]=x; kır; } }
+            sırala_alış(a,pl,0,1);
+        }
+        eğer i>=pl.adet { kır; }
+        h:=sıradakini_seç_tembel(k,pl,i,0);
+        eğer !değişim_eşik(k,h,pc_eşik) { sürdür; }
+        hamle_yap(a,k,h,pg,kat);
+        puan:=-sessiz_ara(a,-pc_beta,-pc_beta+1,kat+1);
+        eğer puan>=pc_beta && pc_d>0 && !atomik_oku(&dur) { puan=-ara(a,pc_d,-pc_beta,-pc_beta+1,kat+1,!kesen); }
+        geri(k,pg); a.uzunluk[kat]=0;
+        eğer atomik_oku(&dur) { dön 0; }
+        eğer puan>=pc_beta {
+            önbelleğe_yaz(a,k,ençok(1,pc_d+1),2,puan,h,ham,kat,tt_pv); a.budadı[7]+=1;
+            dön seç(mutlak(puan)<24000,puan-(pc_beta-beta),puan);
+        }
+    }
+    dön SONSUZ;
+}
+
+işlev ara_tt_kes(a:Arayıcı,k:Konum,kat:i64,derinlik:i64,beta:i64,öneri:i64,tehdit:i64,tt_puan:i64):i64 {
+    eğer derinlik>=7 && öneri!=0 && mutlak(tt_puan)<24000 && tek_hamle_yasal(k,öneri,tehdit) {
+        tg:=a.izler[kat]; ilerle(k,öneri,tg);
+        tq:=yerel(Önbellek); teş:=önbellekten_oku(k,tq);
+        geri(k,tg);
+        eğer teş && ((tt_puan>=beta)!=(-önbellek_puanı(tq,kat+1)>=beta)) { dön 0; }
+    }
+    eğer tt_puan>=beta {
+        eğer öneri!=0 && alınan_taş(k,öneri)==0 && hamle_türü(öneri)<4 && tek_hamle_yasal(k,öneri,tehdit) {
+            tt_öd:=enaz(1200,derinlik*110); tt_t:=i64(k.tahta[kaynak(öneri)]);
+            eğer a.th_anahtar[kat]!=(k.anahtar|u64(1)) { tehdit_doldur(a,k,kat); }
+            geçmiş_yaz_tm(a,k.sıra,öneri,a.tehdit_mask[kat],tt_öd); sürek_yaz(a,kat,tt_t,hedef(öneri),tt_öd/2); piyon_yaz(a,k,tt_t,hedef(öneri),tt_öd/2);
+        }
+        eğer kat>=2 && a.önceki[kat]!=0 && a.önceki_av[kat]==0 && hamle_türü(a.önceki[kat])<4 && i64(a.deneme_no[kat-1])<=4 {
+            sürek_yaz(a,kat-1,a.taş_izi[kat],hedef(a.önceki[kat]),-800);
+        }
+    }
+    dön 1;
+}
+işlev ara_tb(a:Arayıcı,k:Konum,kat:i64,derinlik:i64,alfa_p:adres,beta:i64,pv:i64,tt_pv:i64):i64 {
+    wdl:=tb_wdl(k);
+    eğer wdl==3 { dön SONSUZ; }
+    atomik_ekle(&tb_isabet,1);
+    tb_puan:=seç(wdl<-1,-TB_KAZANÇ+kat,seç(wdl>1,TB_KAZANÇ-kat,2*wdl));
+    tb_sınır:=seç(wdl<-1,3,seç(wdl>1,2,1));
+    alfa:=i64_oku(alfa_p,0);
+    eğer tb_sınır==1 || (tb_sınır==2 && tb_puan>=beta) || (tb_sınır==3 && tb_puan<=alfa) {
+        önbelleğe_yaz(a,k,enaz(AZAMİ_KAT,derinlik+8),tb_sınır,tb_puan,0,SONSUZ,kat,tt_pv); dön tb_puan;
+    }
+    eğer pv && tb_sınır==2 { i64_yaz(alfa_p,0,ençok(alfa,tb_puan)); }
+    dön SONSUZ;
+}
+işlev ara_tekil(a:Arayıcı,k:Konum,beta:i64,öneri:i64,tt_puan:i64,öz:i64,düz_fark:i64,pak:i64,u_out:adres):i64 {
+    kat:=pak&255; derinlik:=(pak>>8)&255; pv:=(pak>>16)&1; tt_pv:=(pak>>17)&1; tt_alış:=(pak>>18)&1; kesen:=(pak>>19)&1; tehdit:=(pak>>20)&1;
+    tekil_beta:=tt_puan-derinlik*ay[10]/64-seç(tt_pv && !pv,derinlik,0);
+    a.hariç[kat]=öneri;
+    tekil:=ara(a,(derinlik-1)/2,tekil_beta-1,tekil_beta,kat,kesen);
+    a.hariç[kat]=0; a.uzunluk[kat]=0;
+    eğer atomik_oku(&dur) { dön 0; }
+    çift_marj:=seç(pv,150,-10)-seç(!tt_alış,95,0)-seç(kat>a.derinlik,25,0)-enaz(35,düz_fark/4)-enaz(35,ençok(-35,a.tt_güven/160));
+    üçlü_marj:=seç(pv,240,55)-seç(!tt_alış,95,0)+seç(tt_pv,55,0)-enaz(35,düz_fark/4)-seç(kat>a.derinlik,25,0);
+    uzat:=0; d_ek:=0;
+    eğer tekil<tekil_beta {
+        uzat=1+seç(tekil<tekil_beta-çift_marj,1,0)+seç(!tt_alış && tekil<tekil_beta-üçlü_marj,1,0);
+        eğer derinlik<AZAMİ_KAT-4 { d_ek=1; uzat-=1; }
+    } yoksa eğer tekil>=beta && tekil<29000 {
+        a.tt_güven=a.tt_güven-500-a.tt_güven*500/8192;
+        eğer !tehdit && k.elli<=24 && tekil>öz { düzeltme_yaz(a,k,tekil-öz,(derinlik-1)/2,kat); }
+        a.budadı[3]+=1; dön (tekil+beta)/2;
+    } yoksa eğer tt_puan>=beta { uzat=-ay[68]; }
+    yoksa eğer kesen { uzat=-ay[69]; }
+    i64_yaz(u_out,0,uzat); i64_yaz(u_out,1,d_ek);
+    dön SONSUZ;
+}
+işlev ara_av_kur(a:Arayıcı,k:Konum,kat:i64,av_t:adres) {
+    asü:=gör(Sürek,a.sürek); asf:=adres(asü.sıfır);
+    u64_yaz(av_t,0,adres_bitleri(adres_ekle(adres(asü.piyon),piyon_yeri(k)*2)));
+    asy1:=sürek_yeri(a,kat,1); asy2:=sürek_yeri(a,kat,2); asy4:=sürek_yeri(a,kat,4);
+    u64_yaz(av_t,1,adres_bitleri(seç(asy1>=0,adres_ekle(adres(asü.v1),asy1*2),asf)));
+    u64_yaz(av_t,2,adres_bitleri(seç(asy2>=0,adres_ekle(adres(asü.v2),asy2*2),asf)));
+    u64_yaz(av_t,3,adres_bitleri(seç(asy4>=0,adres_ekle(adres(asü.v4),asy4*2),asf)));
+    eğer a.th_anahtar[kat]!=(k.anahtar|u64(1)) { tehdit_doldur(a,k,kat); }
+    u64_yaz(av_t,4,a.tehdit_mask[kat]);
+}
+işlev ara_sonuç_yaz(a:Arayıcı,k:Konum,l:Hamleler,av_t:adres,eniyi:i64,beta:i64,öz:i64,pak:i64):i64 {
+    kat:=pak&255; ilk_d:=(pak>>8)&255; pv:=(pak>>16)&1; tehdit:=(pak>>17)&1; hariç_var:=(pak>>18)&1; tt_pv:=(pak>>19)&1;
+    eniyi_hamle:=(pak>>20)&65535; öneri:=(pak>>36)&65535;
+    denenen_sayı:=i64(u64_oku(av_t,5)); alış_sayı:=i64(u64_oku(av_t,6));
+    ilk_alfa:=i64(u64_oku(av_t,7)); ham:=i64(u64_oku(av_t,8));
+    ödül:=enaz(2200,14*ilk_d*ilk_d+80*ilk_d)+seç(eniyi_hamle==öneri,200,0);
+    eğer !pv { ödül+=ödül*(denenen_sayı+alış_sayı)/160; }
+    ceza_taban:=enaz(2200,12*ilk_d*ilk_d+100*ilk_d);
+    eğer eniyi_hamle!=0 {
+        eğer !pv { tg_ö:=seç(eniyi_hamle==öneri,800,-700); a.tt_güven=a.tt_güven+tg_ö-a.tt_güven*mutlak(tg_ö)/8192; }
+        ht:=hamle_türü(eniyi_hamle); av:=alınan_taş(k,eniyi_hamle); taş:=i64(k.tahta[kaynak(eniyi_hamle)]); b:=hedef(eniyi_hamle);
+        eğer av==0 && ht<4 {
+            avp:=adres_ekle(0,i64(u64_oku(av_t,0))); av1:=adres_ekle(0,i64(u64_oku(av_t,1)));
+            av2:=adres_ekle(0,i64(u64_oku(av_t,2))); av4:=adres_ekle(0,i64(u64_oku(av_t,3)));
+            tm_a:=u64_oku(av_t,4); sü:=gör(Sürek,a.sürek);
+            eğer eniyi>=beta && a.katiller[kat*2]!=eniyi_hamle { a.katiller[kat*2+1]=a.katiller[kat*2]; a.katiller[kat*2]=eniyi_hamle; }
+            geçmiş_yaz_tm(a,k.sıra,eniyi_hamle,tm_a,ödül); yakın_yaz(a,kat,eniyi_hamle,ödül/2);
+            sürek_ptr_yaz(sü,av1,av2,av4,taş*64+b,ödül); piyon_ptr_yaz(avp,taş*64+b,ödül);
+            önceki:=a.önceki[kat]; eğer eniyi>=beta && önceki!=0 { a.karşılık[k.sıra*4096+kaynak(önceki)*64+hedef(önceki)]=i32(eniyi_hamle); }
+            cz:=ceza_taban;
+            yinele(j:=0;j<denenen_sayı;j+=1) {
+                d:=i64(l.denenen[j]); eğer d==eniyi_hamle { sürdür; }
+                dt:=i64(k.tahta[kaynak(d)]); dh:=hedef(d); dsj:=dt*64+dh;
+                geçmiş_yaz_tm(a,k.sıra,d,tm_a,-cz); yakın_yaz(a,kat,d,-cz/2);
+                sürek_ptr_yaz(sü,av1,av2,av4,dsj,-cz); piyon_ptr_yaz(avp,dsj,-cz/2);
+                cz=cz*15/16;
+            }
+        } yoksa { alış_geçmişi_yaz(a,taş,b,av,ödül*5/4); }
+        eğer eniyi>=beta && kat>=2 && a.önceki[kat]!=0 && a.önceki_av[kat]==0 && hamle_türü(a.önceki[kat])<4 && i64(a.deneme_no[kat-1])==2 {
+            sürek_yaz(a,kat-1,a.taş_izi[kat],hedef(a.önceki[kat]),-ceza_taban/2);
+        }
+        yinele(j:=0;j<alış_sayı;j+=1) {
+            d:=i64(l.alışlar[j]); eğer d==eniyi_hamle { sürdür; }
+            alış_geçmişi_yaz(a,i64(k.tahta[kaynak(d)]),hedef(d),alınan_taş(k,d),-ceza_taban*5/4);
+        }
+    } yoksa eğer eniyi<=ilk_alfa && kat>=1 && a.önceki[kat]!=0 {
+        önceki:=a.önceki[kat];
+        eğer a.önceki_av[kat]==0 && hamle_türü(önceki)<4 {
+            öt_f:=a.taş_izi[kat];
+            eğer kat>=2 { sürek_yaz(a,kat-1,öt_f,hedef(önceki),ödül*3/4); }
+            geçmiş_yaz_tm(a,1-k.sıra,önceki,a.tehdit_mask[kat-1],ödül/2);
+            eğer tür(öt_f)>=2 { piyon_yaz(a,k,öt_f,hedef(önceki),ödül*3/4); }
+        } yoksa eğer a.önceki_av[kat]!=0 {
+            alış_geçmişi_yaz(a,a.taş_izi[kat],hedef(önceki),a.önceki_av[kat],500);
+        }
+    }
+    eğer !tehdit && hariç_var==0 && k.elli<=24 && mutlak(eniyi)<TB_KAZANÇ-AZAMİ_KAT && !(eniyi_hamle!=0 && alınan_taş(k,eniyi_hamle)!=0) && !(eniyi>=beta && eniyi<=öz) && !(eniyi_hamle==0 && eniyi>=öz) {
+        düzeltme_yaz(a,k,eniyi-öz,ilk_d,kat);
+    }
+    eğer budama && eniyi<=ilk_alfa && kat>=1 && a.kat_ttpv[kat-1]!=u8(0) { tt_pv=1; }
+    eğer hariç_var==0 { önbelleğe_yaz(a,k,ilk_d,seç(eniyi>=beta,2,seç(eniyi<=ilk_alfa,3,1)),eniyi,eniyi_hamle,ham,kat,tt_pv); }
     dön eniyi;
 }
 işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
@@ -3005,39 +4990,16 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
     tt_gerek:=derinlik+seç(budama && q.sınır!=1 && tt_puan>beta,1,0);
     eğer !pv && hariç==0 && !beraber && eş && tt_derinlik>=tt_gerek && (!budama || derinlik>4 || kesen==(tt_puan>=beta)) && k.elli<90 {
         eğer q.sınır==1 || (q.sınır==2 && tt_puan>=beta) || (q.sınır==3 && tt_puan<=alfa) {
-            tt_geçerli:=1;
-            eğer budama && derinlik>=7 && öneri!=0 && mutlak(tt_puan)<24000 && tek_hamle_yasal(k,öneri,tehdit) {
-                tg:=a.izler[kat]; ilerle(k,öneri,tg);
-                tq:=yerel(Önbellek); teş:=önbellekten_oku(k,tq);
-                geri(k,tg);
-                eğer teş && ((tt_puan>=beta)!=(-önbellek_puanı(tq,kat+1)>=beta)) { tt_geçerli=0; }
-            }
-            eğer tt_geçerli {
-                eğer budama && tt_puan>=beta {
-                    eğer öneri!=0 && alınan_taş(k,öneri)==0 && hamle_türü(öneri)<4 && tek_hamle_yasal(k,öneri,tehdit) {
-                        tt_öd:=enaz(1200,derinlik*110); tt_t:=i64(k.tahta[kaynak(öneri)]);
-                        geçmiş_yaz_tm(a,k.sıra,öneri,rakip_tehdit_maskesi(k),tt_öd); sürek_yaz(a,kat,tt_t,hedef(öneri),tt_öd/2); piyon_yaz(a,k,tt_t,hedef(öneri),tt_öd/2);
-                    }
-                    eğer kat>=2 && a.önceki[kat]!=0 && a.önceki_av[kat]==0 && hamle_türü(a.önceki[kat])<4 && i64(a.deneme_no[kat-1])<=4 {
-                        sürek_yaz(a,kat-1,a.taş_izi[kat],hedef(a.önceki[kat]),-800);
-                    }
-                }
-                dön tt_puan;
-            }
+            eğer !budama || (tt_puan<beta && (derinlik<7 || öneri==0 || mutlak(tt_puan)>=24000)) { dön tt_puan; }
+            eğer ara_tt_kes(a,k,kat,derinlik,beta,öneri,tehdit,tt_puan)!=0 { dön tt_puan; }
         }
     }
 
     eğer tb_sayısı>0 && hariç==0 && k.rok==0 && k.elli==0 && derinlik>=tb_sonda_derinliği && bit_say(dolu(k))<=tb_en_büyük {
-        wdl:=tb_wdl(k);
-        eğer wdl!=3 {
-            atomik_ekle(&tb_isabet,1);
-            tb_puan:=seç(wdl<-1,-TB_KAZANÇ+kat,seç(wdl>1,TB_KAZANÇ-kat,2*wdl));
-            tb_sınır:=seç(wdl<-1,3,seç(wdl>1,2,1));
-            eğer tb_sınır==1 || (tb_sınır==2 && tb_puan>=beta) || (tb_sınır==3 && tb_puan<=alfa) {
-                önbelleğe_yaz(a,k,enaz(AZAMİ_KAT,derinlik+8),tb_sınır,tb_puan,0,SONSUZ,kat,tt_pv); dön tb_puan;
-            }
-            eğer pv && tb_sınır==2 { alfa=ençok(alfa,tb_puan); }
-        }
+        tb_ap:=yerel_dizi(i64,1); tb_ap[0]=alfa;
+        tb_s:=ara_tb(a,k,kat,derinlik,adres(tb_ap),beta,pv,tt_pv);
+        eğer tb_s!=SONSUZ { dön tb_s; }
+        alfa=tb_ap[0];
     }
     öz:=SONSUZ;
     eğer tehdit { öz=SONSUZ; }
@@ -3092,7 +5054,7 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
         rfp_çarpan:=enaz(78,42+4*derinlik)-seç(!eş,16,0);
         rfp_marj:=(ençok(22,rfp_çarpan*derinlik-seç(gelişen,rfp_çarpan,0))+düz_fark/4)*güven/64;
         eğer !tt_pv && derinlik<=ay[2] && (!eş || öneri==0 || tt_alış || derinlik<=6) && tahmin-rfp_marj>=beta && tahmin<29000 && beta > -29000 {
-            eğer !şahsız_yasal_var(k) { dön 0; }
+            eğer !kat_şahsız_yasal_var(a,k,kat) { dön 0; }
             a.budadı[1]+=1; dön (tahmin+beta)/2;
         }
 
@@ -3101,6 +5063,8 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
             eski_ep:=k.geçer; eski_anahtar:=k.anahtar; eski_yol:=k.yol; eski_sınır:=k.dönüşsüz;
             eğer k.geçer>=0 && geçer_yasal(k) { k.anahtar^=geçer_anahtarı[k.geçer%8]; }
             k.geçer=-1; k.sıra=1-k.sıra; k.anahtar^=sıra_anahtarı;
+            tt_öngetir(k.anahtar);
+            eğer a.değer_belleği!=0 { öngetir(adres_ekle(a.değer_belleği,i64(k.anahtar&u64(DEĞER_YUVA-1)))); }
             k.dönüşsüz=k.iz_sayısı; k.yol=döndür_sola(eski_yol,11)^k.anahtar^u64(0x4e554c4c);
 
             nmp_d:=seç(derinlik<256,i64(nmp_d_tablo[derinlik]),derinlik/ay[6]);
@@ -3108,13 +5072,13 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
             nmp_ek:=seç(b7>0,(nmp_fark>=b7)+(nmp_fark>=2*b7)+(nmp_fark>=3*b7),enaz(3,ençok(0,nmp_fark/b7)));
             azalt:=6+nmp_d+nmp_ek+seç(gelişen,1,0);
             a.önceki[kat+1]=0; a.taş_izi[kat+1]=0; a.önceki_av[kat+1]=0;
-            a.izler[kat].adet=0; a.durum_geçerli[kat+1]=u8(0); a.şah_önbellek[kat+1]=u64(0); öngetir(adres_ekle(ortak_bellek,i64(çarp_yüksek_u64(k.anahtar,u64(bellek_kümesi)))*boyut(ÖnbellekKümesi)));
+            a.izler[kat].adet=0; a.durum_geçerli[kat+1]=u8(0); a.şah_önbellek[kat+1]=u64(0); a.th_anahtar[kat+1]=u64(0);
             puan:=-ara(a,derinlik-azalt,-beta,-beta+1,kat+1,0);
             k.sıra=1-k.sıra; k.geçer=eski_ep; k.anahtar=eski_anahtar; k.yol=eski_yol; k.dönüşsüz=eski_sınır;
             a.uzunluk[kat]=0;
             eğer atomik_oku(&dur) { dön 0; }
             eğer puan>=beta && puan<29000 {
-                eğer !şahsız_yasal_var(k) { dön 0; }
+                eğer !kat_şahsız_yasal_var(a,k,kat) { dön 0; }
                 eğer a.boş_alt_kat>0 || derinlik<ay[39] { a.budadı[2]+=1; dön puan; }
 
                 a.boş_alt_kat=kat+(derinlik-azalt)/2;
@@ -3127,32 +5091,9 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
         eğer öz>=beta { gelişen=1; }
 
         pc_beta:=beta+ay[8]-seç(gelişen,ay[9],0)-enaz(60,ençok(-60,(öz-beta)/4));
-        pc_d:=ençok(0,derinlik-3-seç(gelişen,1,0)-seç(kesen,1,0));
         eğer derinlik>=3 && beta<29000 && !(eş && mutlak(tt_puan)<29000 && tt_puan<pc_beta) {
-            pl:=kat_listesi(a,kat); pg:=a.izler[kat]; pc_eşik:=(pc_beta-öz)*5/12;
-            pc_önden:=tt_alış && tek_hamle_yasal(k,öneri,0);
-            eğer pc_önden { pl.adet=1; pl.hamle[0]=öneri; pl.değer[0]=i32(100000000); pl.alış[0]=i8(0); }
-            yoksa { taslak_alışlar_aralık(k,pl,0); yasallaştır_şahsız_aralık(k,pl,0,0,şahsız_çivililer(k)); sırala_alış(a,pl,0,0); }
-            yinele(i:=0;i<pl.adet || pc_önden;i+=1) {
-                eğer pc_önden && i==1 {
-                    pc_önden=0;
-                    taslak_alışlar_aralık(k,pl,0); yasallaştır_şahsız_aralık(k,pl,0,0,şahsız_çivililer(k));
-                    yinele(j:=0;j<pl.adet;j+=1) { eğer i64(pl.hamle[j])==öneri { x:=i64(pl.hamle[0]); pl.hamle[0]=öneri; pl.hamle[j]=x; kır; } }
-                    sırala_alış(a,pl,0,1);
-                }
-                eğer i>=pl.adet { kır; }
-                h:=sıradakini_seç_tembel(k,pl,i,0);
-                eğer h==hariç || !değişim_eşik(k,h,pc_eşik) { sürdür; }
-                hamle_yap(a,k,h,pg,kat);
-                puan:=-sessiz_ara(a,-pc_beta,-pc_beta+1,kat+1);
-                eğer puan>=pc_beta && pc_d>0 && !atomik_oku(&dur) { puan=-ara(a,pc_d,-pc_beta,-pc_beta+1,kat+1,!kesen); }
-                geri(k,pg); a.uzunluk[kat]=0;
-                eğer atomik_oku(&dur) { dön 0; }
-                eğer puan>=pc_beta {
-                    önbelleğe_yaz(a,k,ençok(1,pc_d+1),2,puan,h,ham,kat,tt_pv); a.budadı[7]+=1;
-                    dön seç(mutlak(puan)<24000,puan-(pc_beta-beta),puan);
-                }
-            }
+            pc_son:=ara_probcut(a,beta,pc_beta,öz,ham,öneri,kat|(derinlik<<8)|(kesen<<16)|(tt_alış<<17)|(tt_pv<<18)|(gelişen<<19));
+            eğer pc_son!=SONSUZ { dön pc_son; }
         }
     }
     eğer !pv && hariç==0 && budama && eş && q.sınır==2 && tt_derinlik>=derinlik-4 && tt_puan>=beta+320 && mutlak(tt_puan)<24000 && mutlak(beta)<24000 {
@@ -3162,27 +5103,15 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
     uzat:=0;
     mekik:=öneri!=0 && !tt_alış && k.elli>=10 && kat>=18 && a.önceki[kat-1]!=0 && kaynak(öneri)==hedef(a.önceki[kat-1]) && hedef(öneri)==kaynak(a.önceki[kat-1]);
     eğer budama && hariç==0 && öneri!=0 && !mekik && derinlik>=ay[41]+seç(tt_pv,1,0) && eş && q.sınır!=3 && tt_derinlik>=derinlik-3 && tt_puan<29000 && tt_puan > -29000 && kat<AZAMİ_KAT-8 && tek_hamle_yasal(k,öneri,tehdit) {
-        tekil_beta:=tt_puan-derinlik*ay[10]/64-seç(tt_pv && !pv,derinlik,0);
-        a.hariç[kat]=öneri;
-        tekil:=ara(a,(derinlik-1)/2,tekil_beta-1,tekil_beta,kat,kesen);
-        a.hariç[kat]=0; a.uzunluk[kat]=0;
-        eğer atomik_oku(&dur) { dön 0; }
-        çift_marj:=seç(pv,150,-10)-seç(!tt_alış,95,0)-seç(kat>a.derinlik,25,0)-enaz(35,düz_fark/4)-enaz(35,ençok(-35,a.tt_güven/160));
-        üçlü_marj:=seç(pv,240,55)-seç(!tt_alış,95,0)+seç(tt_pv,55,0)-enaz(35,düz_fark/4)-seç(kat>a.derinlik,25,0);
-        eğer tekil<tekil_beta {
-            uzat=1+seç(tekil<tekil_beta-çift_marj,1,0)+seç(!tt_alış && tekil<tekil_beta-üçlü_marj,1,0);
-            eğer derinlik<AZAMİ_KAT-4 { derinlik+=1; uzat-=1; }
-        } yoksa eğer tekil>=beta && tekil<29000 {
-            a.tt_güven=a.tt_güven-500-a.tt_güven*500/8192;
-            eğer !tehdit && k.elli<=24 && tekil>öz { düzeltme_yaz(a,k,tekil-öz,(derinlik-1)/2,kat); }
-            a.budadı[3]+=1; dön (tekil+beta)/2;
-        } yoksa eğer tt_puan>=beta { uzat=-ay[68]; }
-        yoksa eğer kesen { uzat=-ay[69]; }
+        u_out:=yerel_dizi(i64,2);
+        tek_son:=ara_tekil(a,k,beta,öneri,tt_puan,öz,düz_fark,kat|(derinlik<<8)|(pv<<16)|(tt_pv<<17)|(tt_alış<<18)|(kesen<<19)|(tehdit<<20),adres(u_out));
+        eğer tek_son!=SONSUZ { dön tek_son; }
+        uzat=u_out[0]; derinlik+=u_out[1];
     }
-    tm_a:=rakip_tehdit_maskesi(k); a.tehdit_mask[kat]=tm_a;
     l:=kat_listesi(a,kat); şs:=liste_şs(l); şs.hazır=0;
     önden:=öneri!=0 && öneri!=hariç && tek_hamle_yasal(k,öneri,tehdit);
-    çiv:u64:=0; aşama:=0;
+    av_t:=yerel_dizi(u64,10); av_t[0]=u64(0); av_t[5]=u64(0); av_t[6]=u64(0); av_t[9]=u64(0);
+    aşama:=0;
     eğer önden {
         l.adet=1; l.hamle[0]=öneri; l.değer[0]=i32(100000000); l.alış[0]=i8(0); l.tehdit=tehdit;
         aşama=0;
@@ -3191,20 +5120,15 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
         eğer l.adet==0 { eğer hariç!=0 { dön alfa; } dön -MAT+kat; }
         sırala(a,l,öneri,kat,0); aşama=3;
     } yoksa {
-        çiv=şahsız_çivililer(k);
-        taslak_alışlar_aralık(k,l,0); yasallaştır_şahsız_aralık(k,l,0,0,çiv); sırala_alış(a,l,0,0);
+        av_t[9]=şahsız_çivililer(k);
+        kat_alışlar(a,k,l,0,kat); kat_yasallaştır_şahsız(a,k,l,0,0,av_t[9],kat); sırala_alış(a,l,0,0);
         aşama=1;
     }
     eğer beraber { dön bp; }
-    ilk_alfa:=alfa; ilk_d:=derinlik; alfa_arttı:=0; eniyi:=-SONSUZ; eniyi_hamle:=0; aranan:=0; sayılan:=0; sessizleri_atla:=0;
-    denenen_sayı:=0; alış_sayı:=0; g:=a.izler[kat];
-    lmr_taban:=enaz(63,derinlik)*64;
+    av_t[7]=u64(alfa); av_t[8]=u64(ham);
+    ilk_d:=derinlik; eniyi:=-SONSUZ; eniyi_hamle:=0; aranan:=0; sayılan:=0; sessizleri_atla:=0;
+    g:=a.izler[kat];
     lmp_sınır:=seç(derinlik<256 && ay[64]!=0,i64(lmp_tablo[gelişen*256+derinlik]),(ay[20]+derinlik*derinlik)*100/seç(gelişen,100,ay[64]));
-    asü:=gör(Sürek,a.sürek); avp:adres:=adres_ekle(adres(asü.piyon),piyon_yeri(k)*2);
-    asy1:=sürek_yeri(a,kat,1); asy2:=sürek_yeri(a,kat,2); asy4:=sürek_yeri(a,kat,4);
-    av1:adres:=seç(asy1>=0,adres_ekle(adres(asü.v1),asy1*2),0);
-    av2:adres:=seç(asy2>=0,adres_ekle(adres(asü.v2),asy2*2),0);
-    av4:adres:=seç(asy4>=0,adres_ekle(adres(asü.v4),asy4*2),0);
     yinele(i:=0;i<512;i+=1) {
         eğer aşama==0 && i==1 {
             eğer tehdit {
@@ -3212,8 +5136,8 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
                 yinele(j:=0;j<l.adet;j+=1) { eğer i64(l.hamle[j])==öneri { x:=i64(l.hamle[0]); l.hamle[0]=öneri; l.hamle[j]=x; kır; } }
                 sırala(a,l,öneri,kat,1); aşama=3;
             } yoksa {
-                çiv=şahsız_çivililer(k);
-                taslak_alışlar_aralık(k,l,1); yasallaştır_şahsız_aralık(k,l,1,öneri,çiv); sırala_alış(a,l,0,1);
+                av_t[9]=şahsız_çivililer(k);
+                kat_alışlar(a,k,l,1,kat); kat_yasallaştır_şahsız(a,k,l,1,öneri,av_t[9],kat); sırala_alış(a,l,0,1);
                 aşama=1;
             }
         }
@@ -3227,32 +5151,36 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
                         sessizleri_atla=1; a.budadı[5]+=1;
                     } yoksa {
                         ilk_s:=l.adet;
-                        taslak_sessizler_aralık(k,l,ilk_s);
-                        yasallaştır_şahsız_aralık(k,l,ilk_s,seç(önden,öneri,0),çiv);
-                        eğer l.adet>ilk_s { sırala(a,l,0,kat,ilk_s); }
+                        kat_sessizler(a,k,l,ilk_s,kat);
+                        eğer l.adet>ilk_s && a.th_anahtar[kat]!=(k.anahtar|u64(1)) { tehdit_doldur(a,k,kat); }
+                        kat_yasallaştır_şahsız(a,k,l,ilk_s,seç(önden,öneri,0),av_t[9],kat);
+                        eğer l.adet>ilk_s {
+                            eğer av_t[0]==u64(0) { ara_av_kur(a,k,kat,adres(av_t)); }
+                            sırala_sessiz(a,l,kat,ilk_s,adres_ekle(0,i64(av_t[0])),adres_ekle(0,i64(av_t[1])),adres_ekle(0,i64(av_t[2])),adres_ekle(0,i64(av_t[3])));
+                        }
                     }
                 }
             }
         }
         eğer h==0 {
             eğer i>=l.adet { kır; }
-            h=sıradakini_seç_tembel(k,l,i,0);
+            eğer aşama==0 { h=öneri; }
+            yoksa { h=sıradakini_seç_tembel(k,l,i,seç(aşama==2,2,0)); }
         }
         eğer h==hariç { sürdür; }
         kh:=kaynak(h); av:=alınan_taş(k,h); ht:=hamle_türü(h); sessiz:=av==0 && ht<4; taş:=i64(k.tahta[kh]); b:=hedef(h);
         eğer sessizleri_atla && sessiz { sürdür; }
         geçmiş:=0; ana_g:=0;
         eğer sessiz {
+            eğer av_t[0]==u64(0) { ara_av_kur(a,k,kat,adres(av_t)); }
             asj:=taş*64+b;
-            ana_g=i64(a.geçmiş[geçmiş_indis(k.sıra,h,tm_a)]);
-            geçmiş=ana_g+i64(i16_oku(avp,asj));
-            eğer av1!=0 { geçmiş+=i64(i16_oku(av1,asj)); }
-            eğer av2!=0 { geçmiş+=i64(i16_oku(av2,asj)); }
-            eğer av4!=0 { geçmiş+=i64(i16_oku(av4,asj)); }
+            ana_g=i64(a.geçmiş[geçmiş_indis(k.sıra,h,av_t[4])]);
+            geçmiş=ana_g+i64(i16_oku(adres_ekle(0,i64(av_t[0])),asj))+i64(i16_oku(adres_ekle(0,i64(av_t[1])),asj))+
+                   i64(i16_oku(adres_ekle(0,i64(av_t[2])),asj))+i64(i16_oku(adres_ekle(0,i64(av_t[3])),asj));
         } yoksa { geçmiş=değişim_bedeli[av]*6+i64(a.alış_geçmişi[alış_yeri(taş,b,av)]); }
         sayılan+=1; a.deneme_no[kat]=i32(sayılan);
 
-        r_taban:=i64(lmr_tablo[seç(sessiz,4096,0)+lmr_taban+enaz(63,sayılan)]);
+        r_taban:=i64(lmr_tablo[seç(sessiz,4096,0)+enaz(63,derinlik)*64+enaz(63,sayılan)]);
         r_buda:=r_taban+seç(!gelişen,r_taban*3/8+640,0)+960+seç(tt_pv,768,0)-geçmiş*144/1024;
         f_d:=derinlik-1-r_buda/1024;
         lmr_d:=ençok(0,f_d);
@@ -3318,7 +5246,7 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
                 eğer yeni_d>d_azalt {
                     puan=-ara(a,yeni_d,-alfa-1,-alfa,kat+1,!kesen);
                 }
-                eğer !atomik_oku(&dur) && sessiz { sürek_yaz(a,kat,taş,b,650); }
+                eğer !atomik_oku(&dur) && sessiz { sürek_ptr_yaz(gör(Sürek,a.sürek),adres_ekle(0,i64(av_t[1])),adres_ekle(0,i64(av_t[2])),adres_ekle(0,i64(av_t[3])),taş*64+b,650); }
             }
         } yoksa eğer !pv || aranan>=1 {
             r0:=r+seç(öneri==0,1024,0);
@@ -3341,63 +5269,21 @@ işlev ara(a:Arayıcı,derinlik:i64,alfa:i64,beta:i64,kat:i64,kesen:i64):i64 {
                     eğer pv || mutlak(puan)>=MAT-AZAMİ_KAT { varyantı_yaz(a,kat,h); }
                     a.kesme[kat]+=1; kır;
                 }
-                eğer budama && !alfa_arttı && ilk_d>=5 && ilk_d<=11 && mutlak(puan)<24000 {
-                    derinlik=ençok(2,ilk_d-2); lmr_taban=enaz(63,derinlik)*64; alfa_arttı=1;
+                eğer budama && derinlik==ilk_d && ilk_d>=4 && ilk_d<=13 && mutlak(puan)<24000 {
+                    derinlik=ençok(2,ilk_d-1);
                 }
                 alfa=puan; varyantı_yaz(a,kat,h);
             }
         }
-        eğer sessiz { eğer denenen_sayı<64 { l.denenen[denenen_sayı]=u16(h); denenen_sayı+=1; } }
-        yoksa eğer alış_sayı<64 { l.alışlar[alış_sayı]=u16(h); alış_sayı+=1; }
+        eğer sessiz { ds:=i64(av_t[5]); eğer ds<64 { l.denenen[ds]=u16(h); av_t[5]=u64(ds+1); } }
+        yoksa { as:=i64(av_t[6]); eğer as<64 { l.alışlar[as]=u16(h); av_t[6]=u64(as+1); } }
     }
     eğer aranan==0 { eğer hariç!=0 { dön alfa; } dön seç(tehdit,-MAT+kat,0); }
     eğer budama && eniyi>=beta && mutlak(eniyi)<24000 && mutlak(alfa)<24000 {
         eniyi=(eniyi*ilk_d+beta)/(ilk_d+1);
     }
-    ödül:=enaz(ay[31],ay[30]*ilk_d-ay[32])+seç(eniyi_hamle==öneri,200,0);
-    eğer !pv { ödül+=ödül*(denenen_sayı+alış_sayı)/160; }
-    ceza_taban:=enaz(1800,ilk_d*150);
-    eğer eniyi_hamle!=0 {
-        eğer !pv { tg_ö:=seç(eniyi_hamle==öneri,800,-700); a.tt_güven=a.tt_güven+tg_ö-a.tt_güven*mutlak(tg_ö)/8192; }
-        ht:=hamle_türü(eniyi_hamle); av:=alınan_taş(k,eniyi_hamle); taş:=i64(k.tahta[kaynak(eniyi_hamle)]); b:=hedef(eniyi_hamle);
-        eğer av==0 && ht<4 {
-            eğer eniyi>=beta && a.katiller[kat*2]!=eniyi_hamle { a.katiller[kat*2+1]=a.katiller[kat*2]; a.katiller[kat*2]=eniyi_hamle; }
-            geçmiş_yaz_tm(a,k.sıra,eniyi_hamle,tm_a,ödül); yakın_yaz(a,kat,eniyi_hamle,ödül/2);
-            sürek_yaz(a,kat,taş,b,ödül); piyon_yaz(a,k,taş,b,ödül);
-            önceki:=a.önceki[kat]; eğer eniyi>=beta && önceki!=0 { a.karşılık[k.sıra*4096+kaynak(önceki)*64+hedef(önceki)]=i32(eniyi_hamle); }
-            cz:=ceza_taban;
-            yinele(j:=0;j<denenen_sayı;j+=1) {
-                d:=i64(l.denenen[j]); eğer d==eniyi_hamle { sürdür; }
-                dt:=i64(k.tahta[kaynak(d)]); dh:=hedef(d);
-                geçmiş_yaz_tm(a,k.sıra,d,tm_a,-cz); yakın_yaz(a,kat,d,-cz/2);
-                sürek_yaz(a,kat,dt,dh,-cz); piyon_yaz(a,k,dt,dh,-cz/2);
-                cz=cz*15/16;
-            }
-        } yoksa { alış_geçmişi_yaz(a,taş,b,av,ödül*5/4); }
-        eğer eniyi>=beta && kat>=2 && a.önceki[kat]!=0 && a.önceki_av[kat]==0 && hamle_türü(a.önceki[kat])<4 && i64(a.deneme_no[kat-1])==2 {
-            sürek_yaz(a,kat-1,a.taş_izi[kat],hedef(a.önceki[kat]),-ceza_taban/2);
-        }
-        yinele(j:=0;j<alış_sayı;j+=1) {
-            d:=i64(l.alışlar[j]); eğer d==eniyi_hamle { sürdür; }
-            alış_geçmişi_yaz(a,i64(k.tahta[kaynak(d)]),hedef(d),alınan_taş(k,d),-ceza_taban*5/4);
-        }
-    } yoksa eğer eniyi<=ilk_alfa && kat>=1 && a.önceki[kat]!=0 {
-        önceki:=a.önceki[kat];
-        eğer a.önceki_av[kat]==0 && hamle_türü(önceki)<4 {
-            öt_f:=a.taş_izi[kat];
-            eğer kat>=2 { sürek_yaz(a,kat-1,öt_f,hedef(önceki),ödül*3/4); }
-            geçmiş_yaz_tm(a,1-k.sıra,önceki,a.tehdit_mask[kat-1],ödül/2);
-            eğer tür(öt_f)>=2 { piyon_yaz(a,k,öt_f,hedef(önceki),ödül*3/4); }
-        } yoksa eğer a.önceki_av[kat]!=0 {
-            alış_geçmişi_yaz(a,a.taş_izi[kat],hedef(önceki),a.önceki_av[kat],500);
-        }
-    }
-    eğer !tehdit && hariç==0 && k.elli<=24 && mutlak(eniyi)<TB_KAZANÇ-AZAMİ_KAT && !(eniyi_hamle!=0 && alınan_taş(k,eniyi_hamle)!=0) && !(eniyi>=beta && eniyi<=öz) && !(eniyi_hamle==0 && eniyi>=öz) {
-        düzeltme_yaz(a,k,eniyi-öz,ilk_d,kat);
-    }
-    eğer budama && eniyi<=ilk_alfa && kat>=1 && a.kat_ttpv[kat-1]!=u8(0) { tt_pv=1; }
-    eğer hariç==0 { önbelleğe_yaz(a,k,ilk_d,seç(eniyi>=beta,2,seç(eniyi<=ilk_alfa,3,1)),eniyi,eniyi_hamle,ham,kat,tt_pv); }
-    dön eniyi;
+    dön ara_sonuç_yaz(a,k,l,adres(av_t),eniyi,beta,öz,
+                      kat|(ilk_d<<8)|(pv<<16)|(tehdit<<17)|(seç(hariç!=0,1,0)<<18)|(tt_pv<<19)|(eniyi_hamle<<20)|(öneri<<36));
 }
 
 işlev kök_hamlesini_ara(a:Arayıcı,i:i64,ilk:i64,n:i64,koru:i64) {
@@ -3467,8 +5353,14 @@ işlev wdl_x():f64 {
     }
     dön f64(enaz(78,ençok(17,m)))/58.0;
 }
-işlev wdl_a(x:f64):f64 { dön ((129.02157236*x-229.47855600)*x+80.57570193)*x+268.12410816; }
-işlev wdl_b(x:f64):f64 { dön ((58.86398437*x-105.65972331)*x+87.59906809)*x+30.02137994; }
+işlev wdl_a(x:f64):f64 {
+    eğer s8_netv5_değer { dön ((84.80522698*x-167.94114284)*x+38.86304769)*x+312.33856064; }
+    dön ((129.02157236*x-229.47855600)*x+80.57570193)*x+268.12410816;
+}
+işlev wdl_b(x:f64):f64 {
+    eğer s8_netv5_değer { dön ((104.38606214*x-227.14725103)*x+182.25827550)*x+17.26344240; }
+    dön ((58.86398437*x-105.65972331)*x+87.59906809)*x+30.02137994;
+}
 işlev yuvarla(v:f64):i64 { dön seç(v<0.0,0-i64(aşağı_yuvarla(0.5-v)),i64(aşağı_yuvarla(v+0.5))); }
 işlev gösterilen_cp(puan:i64):i64 {
     eğer ham_puan!=0 || mutlak(puan)>=TB_KAZANÇ-AZAMİ_KAT { dön puan; }
@@ -3786,9 +5678,14 @@ işlev arama_hesapla():i64 {
         a.değer_belleği=0;
 
         eğer ağ_türü==2 && !s8_hata { a.değer_belleği=kalıcı_değer_al(i); }
-        eğer ağ_türü==2 && s8_toplu_etkin && a.yenileme==0 {
-            a.yenileme=hizalı_ayır(128*boyut(S8Yenileme),64);
-            eğer a.yenileme!=0 { bellek_sıfırla(a.yenileme,128*boyut(S8Yenileme)); }
+        eğer ağ_türü==2 && s8_toplu_etkin {
+            gerek:=yenileme_bayt();
+            eğer a.yenileme==0 || yenileme_kap[i]<gerek {
+                eğer a.yenileme!=0 { hizalı_bırak(a.yenileme); }
+                a.yenileme=hizalı_ayır(gerek,64);
+                yenileme_kap[i]=seç(a.yenileme!=0,gerek,0);
+                eğer a.yenileme!=0 { bellek_sıfırla(a.yenileme,gerek); }
+            }
         }
         eğer a.durumlar==0 { a.durumlar=büyük_ayır(DURUM_BOYU*AZAMİ_KAT); }
         eğer adres(a.izler)==0 { a.izler=yeni_dizi(İz,AZAMİ_KAT); }
@@ -4889,7 +6786,7 @@ işlev ana():i64 {
         eğer metin_eşit(komut,"quit") { kır; }
         yoksa eğer metin_eşit(komut,"uci") {
             kilit_al(&çıktı_kilidi);
-            metin_satırı("id name Tony 1.0"); metin_satırı("id author Cetin Turan");
+            metin_satırı("id name Tony 2.0"); metin_satırı("id author Cetin Turan");
             metin_satırı("option name UCI_Chess960 type check default false");
             metin_satırı("option name Threads type spin default 1 min 1 max 512");
             metin_satırı("option name Hash type spin default 16 min 1 max 16384");
@@ -4971,7 +6868,7 @@ işlev ana():i64 {
                 yoksa eğer metin_eşit(ad,"SeyrekBas") { s8_seyrek=metin_eşit(v,"true"); }
                 yoksa eğer metin_eşit(ad,"UCI_ShowWDL") { wdl_göster=metin_eşit(v,"true"); }
                 yoksa eğer metin_eşit(ad,"HamPuan") { ham_puan=metin_eşit(v,"true"); }
-                yoksa eğer metin_eşit(ad,"IliskiDA") { tr_da=metin_eşit(v,"true"); eğer ağ!=0 && ağ_türü==2 { s8_tazele(oyun); } }
+                yoksa eğer metin_eşit(ad,"IliskiDA") { tr_da=metin_eşit(v,"true"); s8_netv4_güncelle(); eğer ağ!=0 && ağ_türü==2 { s8_tazele(oyun); } }
             } yoksa eğer metin_eşit(ad,"Threads") && n==5 && sayı>=1 && sayı<=AZAMİ_İŞÇİ { aramayı_durdur(); işçi_sayısı=sayı; }
             yoksa eğer n==5 && bayt_oku(ad,0)==80 && bayt_oku(ad,1)>=48 && bayt_oku(ad,1)<=57 && tamsayı(adres_ekle(ad,1))>=0 && tamsayı(adres_ekle(ad,1))<96 {
                 ay[tamsayı(adres_ekle(ad,1))]=seç(bayt_oku(v,0)==45,-tamsayı(adres_ekle(v,1)),sayı);
@@ -4984,7 +6881,7 @@ işlev ana():i64 {
                         dosya_konumla(f,0,2); boy:=dosya_konumu(f);
                         eğer boy==s8_BAYT {
                             m:=dosya_eşle(f,s8_BAYT);
-                            eğer m!=0 && bellek_karşılaştır(m,ağ,s8_BAYT)==0 { hizalı_bırak(ağ); ağ=m; ağ_eşli=s8_BAYT; }
+                            eğer m!=0 && bellek_karşılaştır(m,ağ,s8_BAYT)==0 { hizalı_bırak(ağ); ağ=m; ağ_eşli=s8_BAYT; tr_ofs_ağ=0; }
                             yoksa eğer m!=0 { dosya_eşlemeyi_bırak(m,s8_BAYT); }
                         }
                         dosya_kapat(f);
@@ -5062,7 +6959,11 @@ işlev ana():i64 {
         } yoksa eğer metin_eşit(komut,"perft") && n==2 {
             aramayı_durdur();
             d:=tamsayı(adres_oku(sözcük,1));
-            eğer d>=0 && d<=8 { yaz("nodes "); rakam(perft(oyun,d)); satır_sonu(); } yoksa { hata("perft derinligi 0..8"); }
+            eğer d>=0 && d<=8 {
+                eski_etkin:=oyun.ağ_etkin; oyun.ağ_etkin=0;
+                yaz("nodes "); rakam(perft(oyun,d)); satır_sonu();
+                oyun.ağ_etkin=eski_etkin;
+            } yoksa { hata("perft derinligi 0..8"); }
         } yoksa eğer metin_eşit(komut,"legal") {
             aramayı_durdur();
             l:=yerel(Hamleler); yasal_hamleler(oyun,l); b:=dizi(8); yaz("legal");

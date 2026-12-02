@@ -401,7 +401,7 @@ function Y.kurucu(C)
     local xb=st.b
     local sifir=Y.sabit(f,0)
     local kx=Y.ek(f,xb,{op='kiyas',a=x,b=sifir,iliski='!='})
-    Y.yaz(f,xb,sonuc,kx)
+    Y.yaz(f,xb,sonuc,Y.sabit(f,e[1]=='&&' and 0 or 1))
     if e[1]=='&&' then
       Y.bitir(f,xb,{op='kosul',a=kx,dogru=ikinci,yanlis=son})
     else
@@ -1045,7 +1045,9 @@ function Y.olu_ele(f)
       local y={}
       for _,id in ipairs(b.k) do
         local t=f.d[id]
-        if (Y.saf[t.op] or t.op=='phi') and u[id]==0 then degisti=true
+        if (Y.saf[t.op] or t.op=='phi') and u[id]==0 then
+          if t.op=='sabit' and f.sabitler[tostring(t.s)]==id then f.sabitler[tostring(t.s)]=nil end
+          degisti=true
         else y[#y+1]=id end
       end
       b.k=y
@@ -1119,12 +1121,76 @@ function Y.remat(f,id)
 end
 
 Y.sabit_tek=tonumber(os.getenv('YB_SABIT_TEK') or '')
-function Y.sabit_kayitlari(f)
+local function carp_ayrisir(c)
+  if not c or c<3 then return false end
+  if (c&(c-1))==0 or ((c-1)&(c-2))==0 then return true end
+  local a=0
+  while c%2==0 do c=c//2; a=a+1 end
+  local m=c-1
+  if m>0 and (m&(m-1))==0 then return true end
+  local p=c+1
+  if p>=4 and (p&(p-1))==0 then
+    local b=0; while (1<<b)~=p do b=b+1 end
+    if a+b<64 then return true end
+  end
+  return false
+end
+function Y.sabit_kayitlari(f,H,E)
   local liste={}
+  local x64=H and H.x64
+  local derin=f.dongu_derin or {}
+  local gercek,dongu={},{}
+  local function ekle_kul(id,b)
+    gercek[id]=(gercek[id] or 0)+1
+    local t=f.d[id]
+    if t and t.blok and (derin[b.no] or 0)>(derin[t.blok.no] or 0) then dongu[id]=true end
+  end
+  local function anlik_katlanir(u,id,pos,v)
+    local op=u.op
+    if op=='phi' or op=='cagri' or op=='ic' or op=='don' then return true end
+    if x64 then
+      if pos=='b' and v>=-2147483648 and v<=2147483647
+         and (op=='topla' or op=='cikar' or op=='ve' or op=='veya' or op=='xor' or op=='kiyas' or op=='carp' or op=='sakla') then
+        return true
+      end
+      if pos=='b' and (op=='sola' or op=='saga') then return true end
+      return false
+    else
+      if pos=='b' then
+        if (op=='topla' or op=='cikar') and v>-16777216 and v<16777216 then return true end
+        if op=='kiyas' and v>-4096 and v<4096 then return true end
+        if (op=='ve' or op=='veya' or op=='xor') and E and E.mantik_anlik and E.mantik_anlik(v) then return true end
+        if (op=='sola' or op=='saga') and v>=0 and v<64 then return true end
+        if op=='carp' and ((v>0 and (v&(v-1))==0) or (Y.carp_ayir and carp_ayrisir(v))) then return true end
+        if (op=='sakla' or op=='sec') and v==0 then return true end
+      elseif pos=='c' and op=='sec' and v==0 then return true
+      elseif pos=='a' and u.kaydir and v==0 then return true end
+      return false
+    end
+  end
+  for _,b in ipairs(f.duz) do
+    for _,uid in ipairs(b.k) do
+      local u=f.d[uid]
+      if u.op~='sabit' and u.op~='phi' then
+        local function bak(x,pos)
+          if not x then return end
+          local s=f.d[x]
+          if s and s.op=='sabit' and not anlik_katlanir(u,x,pos,s.s) then ekle_kul(x,b) end
+        end
+        bak(u.a,'a'); bak(u.b,'b'); bak(u.c,'c')
+        if u.dolayli then bak(u.dolayli,'d') end
+      end
+    end
+  end
   for id=1,f.n do
     local t=f.d[id]
-    if t and t.op=='sabit' and f.ara[id] and (Y.sabit_maliyet(t.s)>=2 or (Y.sabit_tek and t.s~=0 and #f.ara[id].u>=Y.sabit_tek)) then
-      t.kayitli=true; liste[#liste+1]=id
+    if t and t.op=='sabit' and f.ara[id] then
+      local v=t.s
+      local pahali=x64 and (v<-2147483648 or v>2147483647) or (not x64 and Y.sabit_maliyet(v)>=2)
+      local n=gercek[id] or 0
+      if (pahali and (n>=2 or dongu[id])) or (Y.sabit_tek and v~=0 and n>=Y.sabit_tek) then
+        t.kayitli=true; liste[#liste+1]=id
+      end
     end
   end
   f.sabit_liste=liste
@@ -1184,7 +1250,7 @@ function Y.kiyas_cogalt(f,H)
           f.d[k].kaynasik=true; onceki.kaynasik_kiyas=k
           u[t.a]=u[t.a]-1; t.cogul=t.a; t.a=k; t.kaynasik_kiyas=k; t.bayrak_yeniden=true
           degisti=true
-        elseif c and c.op=='kiyas' and (u[t.a]>1 or c.blok~=b) and yeni[#yeni]~=t.a then
+        elseif c and c.op=='kiyas' and ((u[t.a]>1 and (t.op=='sec' or yeni[#yeni]~=t.a)) or (c.blok~=b and yeni[#yeni]~=t.a)) then
           f.n=f.n+1
           local k={}
           for anahtar,v in pairs(c) do k[anahtar]=v end
@@ -1224,14 +1290,38 @@ end
 function Y.yuk_kaynastir(f,H)
   if not H.yuk_katlama then return end
   local u=Y.kullanim(f)
-  local uygun={topla=1,cikar=1,ve=1,veya=1,xor=1,kiyas=1}
+  local uygun={topla=1,cikar=1,ve=1,veya=1,xor=1,kiyas=1,carp=1}
+  local degismeli={topla=1,ve=1,veya=1,xor=1,carp=1}
+  local function sb(id) local t=id and f.d[id]; if t and t.op=='sabit' then return t.s end end
   for _,b in ipairs(f.bloklar) do
     for i,id in ipairs(b.k) do
       local t=f.d[id]
-      if uygun[t.op] and t.b and i>1 and b.k[i-1]==t.b then
-        local y=f.d[t.b]
-        if y.op=='yukle' and u[t.b]==1 and y.bit==64 and not y.kaynasik then
-          y.kaynasik=true; t.kaynasik_yuk=t.b
+      if uygun[t.op] and i>1 then
+        if t.b and b.k[i-1]==t.b then
+          local y=f.d[t.b]
+          if y.op=='yukle' and u[t.b]==1 and y.bit==64 and not y.kaynasik then
+            y.kaynasik=true; t.kaynasik_yuk=t.b
+          end
+        elseif t.a and b.k[i-1]==t.a then
+          local y=f.d[t.a]
+          if y.op=='yukle' and u[t.a]==1 and not y.kaynasik then
+            local sv=sb(t.b)
+            if degismeli[t.op] and y.bit==64 and not sv then
+              t.a,t.b=t.b,t.a
+              y.kaynasik=true; t.kaynasik_yuk=t.b
+            elseif t.op=='kiyas' then
+              local ok=false
+              if y.bit==64 then
+                ok=(not sv) or (sv>=-2147483648 and sv<=2147483647)
+              elseif y.bit==32 and sv then
+                if y.isaretli and not t.isaretsiz and sv>=-2147483648 and sv<=2147483647 then ok=true
+                elseif not y.isaretli and (t.iliski=='==' or t.iliski=='!=' or t.isaretsiz) and sv>=0 and sv<=2147483647 then ok=true end
+              elseif y.bit==8 and sv and (t.iliski=='==' or t.iliski=='!=') then
+                if (not y.isaretli and sv>=0 and sv<=255) or (y.isaretli and sv>=-128 and sv<=127) then ok=true end
+              end
+              if ok then y.kaynasik=true; t.kaynasik_yuk=t.a; t.kaynasik_yuk_a=true end
+            end
+          end
         end
       end
     end
@@ -1242,23 +1332,78 @@ function Y.x64_birlestir(f,H)
   if not H.x64 or os.getenv('YB_X64_BIRLESTIR')=='0' then return end
   local u=Y.kullanim(f)
   local function sb(id) local t=f.d[id]; if t and t.op=='sabit' then return t.s end end
-  local function uygun(p,b)
+  local bellek_yaz={sakla=1,cagri=1,ic=1,atomik=1,bkopya=1,bsifir=1}
+  local function yuk_guvenli(b,vid,tid)
+    local bas=false
+    for _,kid in ipairs(b.k) do
+      if kid==tid then return bas end
+      if bas and bellek_yaz[f.d[kid].op] then return false end
+      if kid==vid then bas=true end
+    end
+    return false
+  end
+  local function uygun(p,b,yuk_ok)
     local t=f.d[p]
-    return t and t.blok==b and u[p]==1 and not t.kaynasik and not t.kaynasik_yuk and not t.tst and not t.blsr
+    return t and t.blok==b and u[p]==1 and not t.kaynasik and (yuk_ok or not t.kaynasik_yuk) and not t.tst and not t.tst_bit and not t.blsr and not t.andn and not t.bitop
+  end
+  local function bir_kaydir(id,b)
+    local q=f.d[id]
+    return q and q.op=='sola' and sb(q.a)==1 and q.b and not sb(q.b) and uygun(id,b) and q.b
   end
   for _,b in ipairs(f.bloklar) do
     for _,id in ipairs(b.k) do
       local t=f.d[id]
       if t.op=='kiyas' and t.b and sb(t.b)==0 and (t.iliski=='==' or t.iliski=='!=') and not t.kaynasik_yuk
-         and t.a and uygun(t.a,b) and f.d[t.a].op=='ve' and f.d[t.a].a and f.d[t.a].b then
-        f.d[t.a].kaynasik=true; t.tst=t.a; t.kaynasik_ek={t.a}
-      elseif H.bmi1 and t.op=='ve' and t.a and t.b and not t.kaynasik_yuk then
+         and t.a and uygun(t.a,b,true) and f.d[t.a].op=='ve' and f.d[t.a].a and f.d[t.a].b
+         and (not f.d[t.a].kaynasik_yuk or yuk_guvenli(b,t.a,id)) then
+        local v=f.d[t.a]
+        v.kaynasik=true; t.tst=t.a; t.kaynasik_ek={t.a}
+        if Y.bit_sina and not v.kaynasik_yuk then
+          local x,y=v.a,v.b
+          local bb=bir_kaydir(y,b)
+          if not bb then bb=bir_kaydir(x,b); if bb then x,y=y,x end end
+          if bb then f.d[y].kaynasik=true; t.tst_bit={x,bb}; t.kaynasik_ek={t.a,y} end
+        end
+      elseif (t.op=='kosul' or (t.op=='sec' and not H.sec_kaynastirma_yok)) and not t.kaynasik_kiyas
+         and t.a and uygun(t.a,b,true) and f.d[t.a].op=='ve' and f.d[t.a].a and f.d[t.a].b
+         and (not f.d[t.a].kaynasik_yuk or yuk_guvenli(b,t.a,id)) then
+        local v=f.d[t.a]
+        v.kaynasik=true; t.tst=t.a; t.kaynasik_ek={t.a}
+        if Y.bit_sina and not v.kaynasik_yuk then
+          local x,y=v.a,v.b
+          local bb=bir_kaydir(y,b)
+          if not bb then bb=bir_kaydir(x,b); if bb then x,y=y,x end end
+          if bb then f.d[y].kaynasik=true; t.tst_bit={x,bb}; t.kaynasik_ek={t.a,y} end
+        end
+      elseif t.op=='ve' and t.a and t.b and not t.kaynasik_yuk then
         local function eksi_bir(p,x)
           local q=f.d[p]
           return q and uygun(p,b) and ((q.op=='cikar' and q.a==x and sb(q.b)==1) or (q.op=='topla' and q.a==x and sb(q.b)==-1))
         end
-        if eksi_bir(t.b,t.a) then f.d[t.b].kaynasik=true; t.blsr=t.a; t.kaynasik_ek={t.b}
-        elseif eksi_bir(t.a,t.b) then f.d[t.a].kaynasik=true; t.blsr=t.b; t.kaynasik_ek={t.a} end
+        if H.bmi1 and eksi_bir(t.b,t.a) then f.d[t.b].kaynasik=true; t.blsr=t.a; t.kaynasik_ek={t.b}
+        elseif H.bmi1 and eksi_bir(t.a,t.b) then f.d[t.a].kaynasik=true; t.blsr=t.b; t.kaynasik_ek={t.a}
+        elseif Y.bit_sina and f.d[t.b].op=='bitnot' and uygun(t.b,b) and bir_kaydir(f.d[t.b].a,b) then
+          local sid=f.d[t.b].a
+          f.d[t.b].kaynasik=true; f.d[sid].kaynasik=true
+          t.bitop={0x0fb3,t.a,f.d[sid].b}; t.kaynasik_ek={sid}
+        elseif Y.bit_sina and f.d[t.a].op=='bitnot' and uygun(t.a,b) and bir_kaydir(f.d[t.a].a,b) then
+          local sid=f.d[t.a].a
+          f.d[t.a].kaynasik=true; f.d[sid].kaynasik=true
+          t.bitop={0x0fb3,t.b,f.d[sid].b}; t.kaynasik_ek={sid}
+        elseif H.bmi1 and f.d[t.b].op=='bitnot' and uygun(t.b,b) then
+          f.d[t.b].kaynasik=true; t.andn={f.d[t.b].a,t.a}; t.kaynasik_ek={t.b}
+        elseif H.bmi1 and f.d[t.a].op=='bitnot' and uygun(t.a,b) then
+          f.d[t.a].kaynasik=true; t.andn={f.d[t.a].a,t.b}; t.kaynasik_ek={t.a}
+        end
+      elseif Y.bit_sina and (t.op=='veya' or t.op=='xor') and t.a and t.b and not t.kaynasik_yuk then
+        local x,y=t.a,t.b
+        local bb=bir_kaydir(y,b)
+        if not bb then bb=bir_kaydir(x,b); if bb then x,y=y,x end end
+        if bb then
+          f.d[y].kaynasik=true
+          t.bitop={(t.op=='veya') and 0x0fab or 0x0fbb,x,bb}
+          t.kaynasik_ek={y}
+        end
       end
     end
   end
@@ -1270,7 +1415,7 @@ function Y.arm_birlestir(f,H)
   local function sb(id) local t=f.d[id]; if t and t.op=='sabit' then return t.s end end
   local function uygun(p,b)
     local t=f.d[p]
-    return t and t.blok==b and u[p]==1 and not t.kaynasik and not t.ubfx and not t.kaydir and not t.madd and not t.tst and not t.degil
+    return t and t.blok==b and u[p]==1 and not t.kaynasik and not t.ubfx and not t.ubfiz and not t.csop and not t.kaydir and not t.madd and not t.tst and not t.degil
   end
   local function kaydirma(p)
 
@@ -1296,6 +1441,18 @@ function Y.arm_birlestir(f,H)
         v.kaynasik=true; t.tst=t.a; t.kaynasik_ek={t.a}
 
         if Y.bit_sina and (t.iliski=='==' or t.iliski=='!=') then
+          local x,y=v.a,v.b
+          local function bir_kaydir(id) local q=f.d[id]; return q and q.op=='sola' and sb(q.a)==1 and uygun(id,b) and q.b end
+          local bb=bir_kaydir(y)
+          if not bb then bb=bir_kaydir(x); if bb then x,y=y,x end end
+          if bb then f.d[y].kaynasik=true; t.tst_bit={x,bb}; t.kaynasik_ek={t.a,y} end
+        end
+      elseif os.getenv('YB_B_TST')~='0' and (op=='kosul' or op=='sec') and not t.kaynasik_kiyas
+         and t.a and uygun(t.a,b) and f.d[t.a].op=='ve' and not f.d[t.a].ubfx and not f.d[t.a].kaydir
+         and not f.d[t.a].madd and not f.d[t.a].tst and not f.d[t.a].degil then
+        local v=f.d[t.a]
+        v.kaynasik=true; t.tst=t.a; t.kaynasik_ek={t.a}
+        if Y.bit_sina then
           local x,y=v.a,v.b
           local function bir_kaydir(id) local q=f.d[id]; return q and q.op=='sola' and sb(q.a)==1 and uygun(id,b) and q.b end
           local bb=bir_kaydir(y)
@@ -1338,6 +1495,41 @@ function Y.arm_birlestir(f,H)
         if m and m>0 and (m&(m+1))==0 and k and k>=0 and k<64 then
           local n=0; while (1<<n)-1~=m do n=n+1 end
           if k+n<=64 then s2.kaynasik=true; t.ubfx={t.a,k,n}; t.kaynasik_ek={t.a} end
+        end
+      end
+      if os.getenv('YB_B_UBFIZ')~='0' and op=='sola' and t.b and not t.kaydir and not t.degil and uygun(t.a,b) then
+        local k=sb(t.b)
+        local s2=f.d[t.a]
+        if k and k>=1 and k<64 then
+          local n
+          if s2.op=='ve' and s2.b then
+            local m=sb(s2.b)
+            if m and m>0 and (m&(m+1))==0 then
+              n=0; while (1<<n)-1~=m do n=n+1 end
+            end
+          elseif s2.op=='genislet' and not s2.isaretli and s2.bit and s2.bit<64 then
+            n=s2.bit
+          end
+          if n and n>=1 and k+n<=64 then s2.kaynasik=true; t.ubfiz={t.a,k,n}; t.kaynasik_ek={t.a} end
+        end
+      end
+      if os.getenv('YB_B_CSOP')~='0' and op=='sec' and t.b and t.c and t.b~=t.c then
+        local function ekle(fid,opc,xid,ters)
+          f.d[fid].kaynasik=true; t.csop={opc,xid,ters}
+          t.kaynasik_ek=t.kaynasik_ek or {}; t.kaynasik_ek[#t.kaynasik_ek+1]=fid
+        end
+        local function esles(fid,xid)
+          if fid==t.a or not uygun(fid,b) then return nil end
+          local q=f.d[fid]
+          if q.op=='tersle' and q.a==xid then return 0xda800400
+          elseif q.op=='bitnot' and q.a==xid then return 0xda800000
+          elseif q.op=='topla' and ((q.a==xid and sb(q.b)==1) or (q.b==xid and sb(q.a)==1)) then return 0x9a800400 end
+        end
+        local opc=esles(t.b,t.c)
+        if opc then ekle(t.b,opc,t.c,true)
+        else
+          opc=esles(t.c,t.b)
+          if opc then ekle(t.c,opc,t.b,false) end
         end
       end
     end
@@ -1394,6 +1586,8 @@ Y.bit_sina=os.getenv('YB_BIT_SINA')~='0'
 Y.profil_yerlesim=os.getenv('YB_PROFIL_YERLESIM')~='0'
 
 Y.soguk_sona_ok=os.getenv('YB_SOGUK_SONA')=='1'
+Y.soguk_esik=tonumber(os.getenv('YB_SOGUK_ESIK') or '0')
+Y.zincir_yerlesim=os.getenv('YB_ZINCIR_YERLESIM')~='0'
 Y.profil_agirlik=os.getenv('YB_PROFIL_AGIRLIK')~='0'
 Y.licm_ofset=os.getenv('YB_LICM_OFSET')~='0'
 
@@ -1425,8 +1619,10 @@ function Y.statik_frekans(f)
     end
   end
   local W={}
-  local giris=f.duz[1]
-  for _,b in ipairs(f.duz) do
+  local rpo={}
+  for _,b in ipairs(f.duz) do rpo[b.sira]=b end
+  local giris=rpo[1]
+  for _,b in ipairs(rpo) do
     local w=0
     if b==giris then w=1 end
     for _,p in ipairs(b.oncul) do
@@ -1463,7 +1659,8 @@ function Y.tahsis(f,H)
     if frek then w=frek[block] end
     if giris_sayi and giris_sayi>0 then
 
-      w=math.max(0.01,(f.profil[block.no] or 0)/giris_sayi)
+      local bc=f.profil[block.no] or 0
+      w=(bc==0) and 0.001 or math.max(0.01,bc/giris_sayi)
     end
     for p=block.bas,block.bit do weights[p]=w end
   end
@@ -1515,17 +1712,36 @@ function Y.tahsis(f,H)
   end
   local kullanilan_kalici={}
   local grup_kayit={}
+  local dokum_istek={}
   local function yuva_ver(id)
     local t=f.d[id]
     if H.remat_adres and (t.op=='yuva_adres' or t.op=='genel_adres') then
 
       t.remat=true; return
     end
-    if not dokum[id] then
-      f.yuva=(f.yuva+7)//8*8
-      dokum[id]=f.yuva; f.yuva=f.yuva+8
+    dokum_istek[id]=true
+  end
+
+  local function def_agirlik(id)
+    local t=f.d[id]
+    if not t then return 1 end
+    if t.op=='param' then return weights[0] or 1 end
+    if t.op=='phi' then return (t.blok and weights[t.blok.bas]) or 1 end
+    return (t.konum and weights[t.konum]) or 1
+  end
+  local function cagri_bedel(cur)
+    local pos,son=Y.aralik_bas(cur),Y.aralik_son(cur)
+    local sum_w,n_cagri=0,0
+    for _,cp in ipairs(f.cagri_konumlari) do
+      if cp>son then break end
+      if cp>=pos and Y.kapsar(cur,cp+1) then
+        sum_w=sum_w+(weights[cp] or 1); n_cagri=n_cagri+1
+      end
     end
-    return dokum[id]
+    local def_w=def_agirlik(cur.id)
+    local once_mi=(n_cagri>0) and (def_w<sum_w)
+    local bedel=once_mi and (def_w+sum_w) or (2*sum_w)
+    return bedel,n_cagri,once_mi
   end
 
   for _,cur in ipairs(liste) do
@@ -1593,49 +1809,39 @@ function Y.tahsis(f,H)
       end
     end
     if not secilen and tercih and bos[tercih] and bos[tercih]>son then secilen=tercih end
+    if not secilen and H.x64 then
+
+      local td=f.d[cur.id]
+      local op=td and td.op
+      if td and td.bitop then
+        local rx=td.bitop[2] and kayit[td.bitop[2]]
+        if rx and bos[rx] and bos[rx]>son then secilen=rx end
+      elseif op=='topla' or op=='cikar' or op=='ve' or op=='veya' or op=='xor' or op=='carp'
+         or op=='sola' or op=='saga' or op=='tersle' or op=='bitnot' or op=='genislet' or op=='bayt_ters' then
+        local ra=td.a and kayit[td.a]
+        if ra and bos[ra] and bos[ra]>son then secilen=ra end
+        if not secilen and (op=='topla' or op=='ve' or op=='veya' or op=='xor' or op=='carp') then
+          local rb=td.b and kayit[td.b]
+          if rb and bos[rb] and bos[rb]>son then secilen=rb end
+        end
+      elseif op=='sec' then
+        local rc=td.c and kayit[td.c]
+        if rc and bos[rc] and bos[rc]>son then secilen=rc end
+        if not secilen then
+          local rb=td.b and kayit[td.b]
+          if rb and bos[rb] and bos[rb]>son then secilen=rb end
+        end
+      end
+    end
     if not secilen then
       for _,r in ipairs(H.ucucu) do if bos[r]>son then secilen=r; break end end
     end
     if not secilen then
       for _,r in ipairs(H.kalici) do if bos[r]>son then secilen=r; break end end
     end
-    local cagri_kaydet
-    if not secilen and H.cagri_kaydet then
-
-      local bos2={}
-      for _,r in ipairs(H.ucucu) do bos2[r]=math.maxinteger end
-      for _,it in ipairs(aktif) do local r=kayit[it.id]; if r and bos2[r] then bos2[r]=0 end end
-      for _,it in ipairs(pasif) do
-        local r=kayit[it.id]
-        if r and bos2[r] then
-          local x=Y.ilk_kesisme(it,cur)
-          if x and x<bos2[r] then bos2[r]=x end
-        end
-      end
-      for r,it in pairs(f.sabit_ara_cagrisiz) do
-        if bos2[r] then
-          local x=Y.ilk_kesisme(it,cur)
-          if x and x<bos2[r] then bos2[r]=x end
-        end
-      end
-      local bedel=0
-      for _,cp in ipairs(f.cagri_konumlari) do
-        if cp>son then break end
-        if cp>=pos and Y.kapsar(cur,cp+1) then bedel=bedel+2*(weights[cp] or 1) end
-      end
-      if bedel*Y.cagri_kaydet_carpan<cur.spill_weight then
-        local tercih2=tercih
-        if tercih2 and bos2[tercih2] and bos2[tercih2]>son then secilen=tercih2 end
-        if not secilen then
-          for i=#H.ucucu,1,-1 do local r=H.ucucu[i]; if bos2[r]>son then secilen=r; break end end
-        end
-        if secilen then cagri_kaydet=true end
-      end
-    end
-
     if secilen then
       kayit[cur.id]=secilen
-      cur.cagri_kaydet=cagri_kaydet
+      cur.cagri_kaydet=nil
       if H.kalici_kume[secilen] then kullanilan_kalici[secilen]=true end
       if not grup_kayit[g] then grup_kayit[g]=secilen end
       aktif[#aktif+1]=cur
@@ -1669,23 +1875,492 @@ function Y.tahsis(f,H)
         end
       end
       local kendi=SCORE(cur,pos)
-      local r=kurban and kayit[kurban.id]
-      local uygun=kurban~=nil
-      if os.getenv('YB_TAHSIS_IZ')==f.ad then io.stderr:write(string.format('DOKUM? cur=%%%d(%s) kendi=%.3f kurban=%s k=%.3f uygun=%s\n',cur.id,f.d[cur.id].op,kendi,kurban and ('%'..kurban.id..'('..f.d[kurban.id].op..')') or '-',kurban_k,tostring(uygun))) end
-      if kurban and uygun and kurban_k>kendi then
-        kayit[cur.id]=r; kayit[kurban.id]=nil
+      local kurban_ok=(kurban~=nil and kurban_k>kendi)
+      local kurban_remat=false
+      if kurban_ok then
+        local kt=f.d[kurban.id]
+        kurban_remat=kt and (kt.op=='sabit' or (H.remat_adres and (kt.op=='yuva_adres' or kt.op=='genel_adres')))
+      end
+      local ck_secilen,ck_bedel
+      if H.cagri_kaydet and not kurban_remat then
+        local bedel,n_cagri=cagri_bedel(cur)
+        local carpan=H.cagri_kaydet_carpan or Y.cagri_kaydet_carpan
+        local max_c=H.cagri_kaydet_max
+        local c_ok=(not max_c) or (n_cagri<=max_c) or (bedel<=0.05 and n_cagri<=max_c+1)
+        if c_ok and bedel*carpan<cur.spill_weight and (not kurban_ok or bedel<=kurban.spill_weight) then
+          local bos2={}
+          for _,r in ipairs(H.ucucu) do bos2[r]=math.maxinteger end
+          for _,it in ipairs(aktif) do local r=kayit[it.id]; if r and bos2[r] then bos2[r]=0 end end
+          for _,it in ipairs(pasif) do
+            local r=kayit[it.id]
+            if r and bos2[r] then
+              local x=Y.ilk_kesisme(it,cur)
+              if x and x<bos2[r] then bos2[r]=x end
+            end
+          end
+          for r,it in pairs(f.sabit_ara_cagrisiz) do
+            if bos2[r] then
+              local x=Y.ilk_kesisme(it,cur)
+              if x and x<bos2[r] then bos2[r]=x end
+            end
+          end
+          if tercih and bos2[tercih] and bos2[tercih]>son then ck_secilen=tercih end
+          if not ck_secilen then
+            for i=#H.ucucu,1,-1 do local r=H.ucucu[i]; if bos2[r]>son then ck_secilen=r; break end end
+          end
+          ck_bedel=bedel
+        end
+      end
+      if ck_secilen then
+        kayit[cur.id]=ck_secilen
+        cur.cagri_kaydet=true
+        if not grup_kayit[g] then grup_kayit[g]=ck_secilen end
+        aktif[#aktif+1]=cur
+      elseif kurban_ok then
+        local r=kayit[kurban.id]
+        if os.getenv('YB_TAHSIS_IZ')==f.ad then io.stderr:write(string.format('DOKUM? cur=%%%d(%s) kendi=%.3f kurban=%%%d(%s) k=%.3f uygun=true\n',cur.id,f.d[cur.id].op,kendi,kurban.id,f.d[kurban.id].op,kurban_k)) end
+        kayit[cur.id]=r; kayit[kurban.id]=nil; kurban.cagri_kaydet=nil
         if f.d[kurban.id].op=='sabit' then f.d[kurban.id].kayitli=nil
         else yuva_ver(kurban.id) end
         local ya2={}
         for _,it in ipairs(aktif) do if it~=kurban then ya2[#ya2+1]=it end end
         ya2[#ya2+1]=cur; aktif=ya2
         if H.kalici_kume[r] then kullanilan_kalici[r]=true end
-      elseif f.d[cur.id].op=='sabit' then
-        f.d[cur.id].kayitli=nil
       else
-        yuva_ver(cur.id)
+        if os.getenv('YB_TAHSIS_IZ')==f.ad then io.stderr:write(string.format('DOKUM? cur=%%%d(%s) kendi=%.3f kurban=%s k=%.3f uygun=%s\n',cur.id,f.d[cur.id].op,kendi,kurban and ('%'..kurban.id..'('..f.d[kurban.id].op..')') or '-',kurban_k,tostring(kurban~=nil))) end
+        if f.d[cur.id].op=='sabit' then f.d[cur.id].kayitli=nil
+        else yuva_ver(cur.id) end
       end
     end
+  end
+
+  if next(dokum_istek) and os.getenv('YB_IKINCI_SANS')~='0' then
+    local per={}
+    for _,r in ipairs(H.ucucu) do per[r]={} end
+    for _,r in ipairs(H.kalici) do per[r]={} end
+    local kurtar={}
+    for _,it in ipairs(liste) do
+      local r=kayit[it.id]
+      if r and per[r] then per[r][#per[r]+1]=it
+      elseif dokum_istek[it.id] then kurtar[#kurtar+1]=it end
+    end
+    table.sort(kurtar,function(a,b)
+      if a.spill_weight~=b.spill_weight then return a.spill_weight>b.spill_weight end
+      return a.id<b.id
+    end)
+    local function reg_serbest(it,r,sab)
+      if sab and Y.ilk_kesisme(sab,it) then return false end
+      for _,o in ipairs(per[r]) do
+        if Y.ilk_kesisme(o,it) then return false end
+      end
+      return true
+    end
+    local takas_say=0
+    local takas_ok=os.getenv('YB_IKINCI_TAKAS')~='0'
+    local function bos_ara(it)
+      local secilen,ck
+      local g=bul(it.id)
+      local tercih=grup_kayit[g] or f.abi_tercih[g]
+      local function dene(r)
+        if not r or not per[r] then return false end
+        if H.kalici_kume[r] and not kullanilan_kalici[r] and it.spill_weight<=2 then return false end
+        if reg_serbest(it,r,f.sabit_ara[r]) then secilen=r; return true end
+      end
+      if Y.phi_komsu_tercih then
+        for _,p in ipairs(phi_komsu[it.id] or {}) do if dene(kayit[p]) then break end end
+      end
+      if not secilen then dene(tercih) end
+      if not secilen then
+        for _,r in ipairs(H.ucucu) do if reg_serbest(it,r,f.sabit_ara[r]) then secilen=r; break end end
+      end
+      if not secilen then
+        for _,r in ipairs(H.kalici) do
+          if kullanilan_kalici[r] and reg_serbest(it,r,f.sabit_ara[r]) then secilen=r; break end
+        end
+      end
+      if not secilen and it.spill_weight>2 then
+        for _,r in ipairs(H.kalici) do
+          if not kullanilan_kalici[r] and reg_serbest(it,r,f.sabit_ara[r]) then secilen=r; break end
+        end
+      end
+      if not secilen and H.cagri_kaydet then
+        local bedel,n_cagri=cagri_bedel(it)
+        local carpan=H.cagri_kaydet_carpan or Y.cagri_kaydet_carpan
+        local max_c=H.cagri_kaydet_max
+        local c_ok=(not max_c) or (n_cagri<=max_c) or (bedel<=0.05 and n_cagri<=max_c+1)
+        if c_ok and bedel*carpan<it.spill_weight then
+          if tercih and per[tercih] and not H.kalici_kume[tercih]
+             and reg_serbest(it,tercih,f.sabit_ara_cagrisiz[tercih]) then
+            secilen=tercih; ck=true
+          end
+          if not secilen then
+            for i=#H.ucucu,1,-1 do
+              local r=H.ucucu[i]
+              if reg_serbest(it,r,f.sabit_ara_cagrisiz[r]) then secilen=r; ck=true; break end
+            end
+          end
+        end
+      end
+      return secilen,ck,g,tercih
+    end
+    local function remat_ucuz_mi(o)
+      local td=f.d[o.id]
+      return td and (td.op=='sabit' or (H.remat_adres and (td.op=='yuva_adres' or td.op=='genel_adres')))
+    end
+
+    local function dene_takas(it,r,sab)
+      if not r or not per[r] then return nil end
+      if H.kalici_kume[r] and not kullanilan_kalici[r] and it.spill_weight<=2 then return nil end
+      if sab and Y.ilk_kesisme(sab,it) then return nil end
+      local cakis={}
+      for _,o in ipairs(per[r]) do
+        if Y.ilk_kesisme(o,it) then
+          cakis[#cakis+1]=o
+          if #cakis>12 then return nil end
+        end
+      end
+      if #cakis==0 then return nil end
+      local plan,ek={},{}
+      local remat_maliyet=0
+      local function r2_uygun(o,r2,sab2)
+        if r2==r or not per[r2] then return false end
+        if not reg_serbest(o,r2,sab2) then return false end
+        local e=ek[r2]
+        if e then
+          for _,x in ipairs(e) do if Y.ilk_kesisme(x,o) then return false end end
+        end
+        return true
+      end
+      for _,o in ipairs(cakis) do
+        local hedef,hck
+        for _,r2 in ipairs(H.ucucu) do
+          if r2_uygun(o,r2,f.sabit_ara[r2]) then hedef=r2; break end
+        end
+        if not hedef then
+          for _,r2 in ipairs(H.kalici) do
+            if kullanilan_kalici[r2] and r2_uygun(o,r2,f.sabit_ara[r2]) then hedef=r2; break end
+          end
+        end
+        if not hedef and o.cagri_kaydet then
+          for i=#H.ucucu,1,-1 do
+            local r2=H.ucucu[i]
+            if r2_uygun(o,r2,f.sabit_ara_cagrisiz[r2]) then hedef=r2; hck=true; break end
+          end
+        end
+        if not hedef and o.spill_weight>2 then
+          for _,r2 in ipairs(H.kalici) do
+            if not kullanilan_kalici[r2] and r2_uygun(o,r2,f.sabit_ara[r2]) then hedef=r2; break end
+          end
+        end
+        if hedef then
+          ek[hedef]=ek[hedef] or {}; ek[hedef][#ek[hedef]+1]=o
+          plan[#plan+1]={o,hedef,hck}
+        elseif remat_ucuz_mi(o) and (remat_maliyet+o.spill_weight)*2<it.spill_weight then
+          remat_maliyet=remat_maliyet+o.spill_weight
+          plan[#plan+1]={o,nil,nil}
+        else
+          return nil
+        end
+      end
+      return plan
+    end
+    local function uygula_takas(r,plan)
+      local cset={}
+      for _,pl in ipairs(plan) do cset[pl[1]]=true end
+      local np={}
+      for _,o in ipairs(per[r]) do if not cset[o] then np[#np+1]=o end end
+      per[r]=np
+      for _,pl in ipairs(plan) do
+        local o,r2,hck=pl[1],pl[2],pl[3]
+        if r2 then
+          kayit[o.id]=r2; o.cagri_kaydet=hck
+          per[r2][#per[r2]+1]=o
+          if H.kalici_kume[r2] then kullanilan_kalici[r2]=true end
+        else
+          kayit[o.id]=nil; o.cagri_kaydet=nil
+          if f.d[o.id].op=='sabit' then f.d[o.id].kayitli=nil
+          else yuva_ver(o.id) end
+        end
+      end
+      takas_say=takas_say+1
+    end
+    for _,it in ipairs(kurtar) do
+      local secilen,ck,g,tercih=bos_ara(it)
+      if not secilen and takas_ok and takas_say<256 then
+        local function ara_takas(r,sab)
+          local pl=dene_takas(it,r,sab)
+          if pl then uygula_takas(r,pl); secilen=r; return true end
+        end
+        if Y.phi_komsu_tercih then
+          for _,p in ipairs(phi_komsu[it.id] or {}) do
+            local r=kayit[p]
+            if r and ara_takas(r,f.sabit_ara[r]) then break end
+          end
+        end
+        if not secilen and tercih then ara_takas(tercih,f.sabit_ara[tercih]) end
+        if not secilen then
+          for _,r in ipairs(H.kalici) do
+            if kullanilan_kalici[r] and ara_takas(r,f.sabit_ara[r]) then break end
+          end
+        end
+        if not secilen then
+          for _,r in ipairs(H.ucucu) do if ara_takas(r,f.sabit_ara[r]) then break end end
+        end
+        if not secilen and it.spill_weight>2 then
+          for _,r in ipairs(H.kalici) do
+            if not kullanilan_kalici[r] and ara_takas(r,f.sabit_ara[r]) then break end
+          end
+        end
+        if not secilen and H.cagri_kaydet then
+          local bedel,n_cagri=cagri_bedel(it)
+          local carpan=H.cagri_kaydet_carpan or Y.cagri_kaydet_carpan
+          local max_c=H.cagri_kaydet_max
+          local c_ok=(not max_c) or (n_cagri<=max_c) or (bedel<=0.05 and n_cagri<=max_c+1)
+          if c_ok and bedel*carpan<it.spill_weight then
+            if tercih and not H.kalici_kume[tercih] and ara_takas(tercih,f.sabit_ara_cagrisiz[tercih]) then
+              ck=true
+            end
+            if not secilen then
+              for i=#H.ucucu,1,-1 do
+                local r=H.ucucu[i]
+                if ara_takas(r,f.sabit_ara_cagrisiz[r]) then ck=true; break end
+              end
+            end
+          end
+        end
+      end
+      if secilen then
+        kayit[it.id]=secilen; it.cagri_kaydet=ck
+        dokum_istek[it.id]=nil
+        per[secilen][#per[secilen]+1]=it
+        if H.kalici_kume[secilen] then kullanilan_kalici[secilen]=true end
+        if not grup_kayit[g] then grup_kayit[g]=secilen end
+      end
+    end
+  end
+
+  local function aralik_kapsar(a,b)
+    local pa,pb=a and a.p,b and b.p
+    if not pa or not pb or #pa==0 or #pb==0 then return false end
+    local i=1
+    for j=1,#pb,2 do
+      local b1,b2=pb[j],pb[j+1]
+      while i<=#pa and pa[i+1]<b1 do i=i+2 end
+      if i>#pa or pa[i]>b1 or pa[i+1]<b2 then return false end
+    end
+    return true
+  end
+  if H.remat_adres and next(dokum_istek) then
+    local remat_par=os.getenv('YB_REMAT_PARALEL')~='0'
+    local paralel_kul={}
+    if not remat_par then
+      for _,b in ipairs(f.duz) do
+        for _,id in ipairs(b.k) do
+          local t=f.d[id]
+          if t.op=='phi' then
+            for _,gg in ipairs(t.girdi) do if gg[2] then paralel_kul[gg[2]]=true end end
+          elseif t.op=='cagri' or t.op=='ic' then
+            if t.args then for _,x in ipairs(t.args) do paralel_kul[x]=true end end
+            if t.dolayli then paralel_kul[t.dolayli]=true end
+          end
+        end
+      end
+    end
+    local arm_remat2=os.getenv('YB_REMAT_ARM2')=='1'
+    local x64_carp_ok={[2]=true,[3]=true,[4]=true,[5]=true,[8]=true,[9]=true}
+    local function sb(x) local c=x and f.d[x]; if c and c.op=='sabit' then return c.s end end
+    for id in pairs(dokum_istek) do
+      if not paralel_kul[id] then
+        local t=f.d[id]
+        local base,imm
+        if t and t.op=='topla' then
+          local sa,sb2=sb(t.a),sb(t.b)
+          if sb2 and kayit[t.a] then base,imm=t.a,sb2
+          elseif sa and kayit[t.b] then base,imm=t.b,sa end
+          local ok_imm
+          if imm then
+            if H.x64 then ok_imm=(imm>=-2147483648 and imm<=2147483647)
+            elseif arm_remat2 then ok_imm=(imm>-16777216 and imm<16777216)
+            else ok_imm=(imm>-4096 and imm<4096) or (imm>-16777216 and imm<16777216 and imm%4096==0) end
+          end
+          if not ok_imm then base=nil end
+        elseif t and t.op=='sola' then
+          local k=sb(t.b)
+          if k and kayit[t.a] and ((H.x64 and k>=1 and k<=3) or (not H.x64 and k>=1 and k<64)) then
+            base,imm=t.a,k
+          end
+        elseif t and t.op=='carp' then
+          local sa,sb2=sb(t.a),sb(t.b)
+          local b0,k
+          if sb2 and kayit[t.a] then b0,k=t.a,sb2
+          elseif sa and kayit[t.b] then b0,k=t.b,sa end
+          if b0 and k then
+            if H.x64 and x64_carp_ok[k] then base,imm=b0,k
+            elseif not H.x64 and k>=2 and (((k&(k-1))==0 and k<=4611686018427387904) or (k>2 and ((k-1)&(k-2))==0 and k-1<=4611686018427387904)) then
+              base,imm=b0,k
+            end
+          end
+        end
+        if base and f.ara[base] and not f.ara[base].cagri_kaydet and aralik_kapsar(f.ara[base],f.ara[id]) then
+          t.remat=true; t.remat_reg=kayit[base]; t.remat_imm=imm
+          dokum_istek[id]=nil
+        end
+      end
+    end
+  end
+
+  local function aralik_birles(pa,pb)
+    local r={}
+    local i,j,na,nb=1,1,#pa,#pb
+    local function ek(lo,hi)
+      local n=#r
+      if n>0 and lo<=r[n]+1 then if hi>r[n] then r[n]=hi end
+      else r[n+1]=lo; r[n+2]=hi end
+    end
+    while i<=na and j<=nb do
+      if pa[i]<=pb[j] then ek(pa[i],pa[i+1]); i=i+2
+      else ek(pb[j],pb[j+1]); j=j+2 end
+    end
+    while i<=na do ek(pa[i],pa[i+1]); i=i+2 end
+    while j<=nb do ek(pb[j],pb[j+1]); j=j+2 end
+    return r
+  end
+  local function dokum_araligi(id,dokum_mi,haric_girdi)
+    local p=f.ara[id].p
+    local t=f.d[id]
+    if dokum_mi and t then
+      if t.op=='phi' and t.girdi and #t.girdi>0 then
+        local pts={}
+        for _,gg in ipairs(t.girdi) do
+          if gg[1] and gg[1].bit and (not haric_girdi or gg[2]~=haric_girdi) then pts[#pts+1]=gg[1].bit end
+        end
+        if #pts>0 then
+          table.sort(pts)
+          local pb={}
+          for _,pt in ipairs(pts) do pb[#pb+1]=pt; pb[#pb+1]=pt end
+          p=aralik_birles(p,pb)
+        end
+      elseif t.op=='param' and #p>0 then
+        p=aralik_birles(p,{0,p[1]})
+      end
+    end
+    return {p=p}
+  end
+  local function yuva_uyumlu(id1,da1,tur1,id2,da2,tur2)
+    if not Y.ilk_kesisme(da1,da2) then return true end
+    if tur1~='dokum' or tur2~='dokum' then return false end
+    local t1,t2=f.d[id1],f.d[id2]
+    if t1 and t1.op=='phi' and t1.girdi then
+      local es=false
+      for _,gg in ipairs(t1.girdi) do if gg[2]==id2 then es=true; break end end
+      if es and not Y.ilk_kesisme(dokum_araligi(id1,true,id2),da2) then return true end
+    end
+    if t2 and t2.op=='phi' and t2.girdi then
+      local es=false
+      for _,gg in ipairs(t2.girdi) do if gg[2]==id1 then es=true; break end end
+      if es and not Y.ilk_kesisme(da1,dokum_araligi(id2,true,id1)) then return true end
+    end
+    return false
+  end
+  local tanim_sakla_ok=os.getenv('YB_TANIM_SAKLA')~='0'
+  local istekler={}
+  for _,it in ipairs(liste) do
+    if dokum_istek[it.id] then
+      istekler[#istekler+1]={id=it.id,tur='dokum',w=it.spill_weight}
+    elseif H.cagri_kaydet and kayit[it.id] and it.cagri_kaydet then
+      local cpler,sum_w={},0
+      for _,cp in ipairs(f.cagri_konumlari) do
+        if cp>Y.aralik_son(it) then break end
+        if Y.kapsar(it,cp+1) then cpler[#cpler+1]=cp; sum_w=sum_w+(weights[cp] or 1) end
+      end
+      if #cpler>0 then
+        local once_mi=tanim_sakla_ok and (def_agirlik(it.id)<sum_w)
+        istekler[#istekler+1]={id=it.id,tur='cagri',r=kayit[it.id],cpler=cpler,w=it.spill_weight,once=once_mi}
+      end
+    end
+  end
+  table.sort(istekler,function(a,b)
+    if a.w~=b.w then return a.w>b.w end
+    return a.id<b.id
+  end)
+  local konum_blok={}
+  for _,b in ipairs(f.duz) do
+    for _,id in ipairs(b.k) do konum_blok[f.d[id].konum]=b end
+  end
+  local dokum_havuz={}
+  local dokum_slot={}
+  local dokum_boy=0
+  f.cagri_kaydet={}
+  f.tanimda_sakla={}
+  for _,req in ipairs(istekler) do
+    local da=dokum_araligi(req.id,req.tur=='dokum' or req.once)
+    local sec_slot
+
+    if req.tur=='dokum' and phi_komsu[req.id] then
+      for _,nb in ipairs(phi_komsu[req.id]) do
+        local sl=dokum_slot[nb]
+        if sl then
+          local ok=true
+          for _,u in ipairs(sl.uyeler) do
+            if not yuva_uyumlu(req.id,da,'dokum',u[1],u[2],u[3]) then ok=false; break end
+          end
+          if ok then sec_slot=sl; break end
+        end
+      end
+    end
+    if not sec_slot then
+      for _,sl in ipairs(dokum_havuz) do
+        if not Y.ilk_kesisme(sl.ara,da) then sec_slot=sl; break end
+      end
+    end
+    local ofs
+    if sec_slot then
+      sec_slot.ara={p=aralik_birles(sec_slot.ara.p,da.p)}
+      sec_slot.uyeler[#sec_slot.uyeler+1]={req.id,da,req.tur}
+      ofs=sec_slot.ofset
+    else
+      ofs=dokum_boy; dokum_boy=dokum_boy+8
+      sec_slot={ofset=ofs,ara={p=aralik_birles(da.p,{})},uyeler={{req.id,da,req.tur}}}
+      dokum_havuz[#dokum_havuz+1]=sec_slot
+    end
+    if req.tur=='dokum' then
+      dokum[req.id]=ofs; dokum_slot[req.id]=sec_slot
+    else
+      if req.once then f.tanimda_sakla[req.id]=ofs end
+      local it=f.ara[req.id]
+      local cpler=req.cpler
+      for idx=1,#cpler do
+        local cp=cpler[idx]
+        local prev_cp=cpler[idx-1]
+        local next_cp=cpler[idx+1]
+        local skip_save_prev=(prev_cp~=nil and konum_blok[prev_cp]==konum_blok[cp]
+                              and Y.sonraki_kullanim(it,prev_cp+1)>cp)
+        local skip_restore=(next_cp~=nil and konum_blok[cp]==konum_blok[next_cp]
+                            and Y.sonraki_kullanim(it,cp+1)>next_cp)
+        local kaydet_mi=(not req.once) and (not skip_save_prev)
+        local yukle_mi=not skip_restore
+        if kaydet_mi or yukle_mi then
+          local L=f.cagri_kaydet[cp] or {}; f.cagri_kaydet[cp]=L
+          L[#L+1]={req.r,ofs,req.id,kaydet_mi,yukle_mi}
+        end
+      end
+    end
+  end
+  for _,L in pairs(f.cagri_kaydet) do
+    table.sort(L,function(a,b) return a[2]<b[2] end)
+  end
+  if dokum_boy>0 then
+    local kaydir=(dokum_boy+15)//16*16
+    for id=1,f.n do
+      local t=f.d[id]
+      if t then
+        if t.op=='yuva_adres' then t.ofset=t.ofset+kaydir
+        elseif t.op=='ic' and t.yuvalar then
+          for i=1,#t.yuvalar do t.yuvalar[i]=t.yuvalar[i]+kaydir end
+        end
+      end
+    end
+    f.yuva=f.yuva+kaydir
   end
 
   if E_DENETLE then
@@ -1713,29 +2388,22 @@ function Y.tahsis(f,H)
         end
       end
     end
+    for _,sl in ipairs(dokum_havuz) do
+      local u=sl.uyeler
+      for i=1,#u do for j=i+1,#u do
+        if not yuva_uyumlu(u[i][1],u[i][2],u[i][3],u[j][1],u[j][2],u[j][3]) then
+          local x=Y.ilk_kesisme(u[i][2],u[j][2]) or -1
+          error(string.format('YB DOKUM HATASI %s: yuva %d, %%%d ile %%%d konum %d',
+            f.ad,sl.ofset,u[i][1],u[j][1],x),0)
+        end
+      end end
+    end
   end
 
   if os.getenv('YB_TAHSIS_IZ')==f.ad then
     for _,it in ipairs(liste) do
       local t=f.d[it.id]
       io.stderr:write(table.concat(it.p,',')..' ') io.stderr:write(string.format('%%%d %s bas=%d son=%d w=%.1f kayit=%s dokum=%s cagri=%s remat=%s\n',it.id,t.op..(t.op=='param' and tostring(t.sira) or '')..(t.op=='sabit' and tostring(t.s) or ''),Y.aralik_bas(it),Y.aralik_son(it),it.spill_weight,tostring(kayit[it.id]),tostring(dokum[it.id]),tostring(it.cagri_kaydet),tostring(t.remat or (t.op=='sabit' and not t.kayitli))))
-    end
-  end
-  f.cagri_kaydet={}
-  if H.cagri_kaydet then
-    for _,it in ipairs(liste) do
-      local r=kayit[it.id]
-      if r and it.cagri_kaydet then
-        local yuva
-        for _,cp in ipairs(f.cagri_konumlari) do
-          if cp>Y.aralik_son(it) then break end
-          if Y.kapsar(it,cp+1) then
-            if not yuva then f.yuva=(f.yuva+7)//8*8; yuva=f.yuva; f.yuva=f.yuva+8 end
-            local L=f.cagri_kaydet[cp] or {}; f.cagri_kaydet[cp]=L
-            L[#L+1]={r,yuva}
-          end
-        end
-      end
     end
   end
   f.kayit=kayit; f.dokum=dokum
@@ -1771,7 +2439,25 @@ Y.l1_32=os.getenv('YB_L1_32')~='0'
 Y.cekirdek_hiza=tonumber(os.getenv('YB_CEKIRDEK_HIZA') or '64')
 function A.yeni(f,E,H)
   local M={f=f,E=E,H=H}
-  local u32,hex=E.u32,E.hex
+  local u32_raw,hex=E.u32,E.hex
+  local kazi_kume={[H.kazi[1]]=true,[H.kazi[2]]=true,[H.kazi[3]]=true}
+  M.kazi_ofset={}; M.kazi_konum=-1
+  local function kazi_kontrol()
+    if M.kazi_konum~=E.kod_boy() or Y.son_isaret_konum==E.kod_boy() then M.kazi_ofset={} end
+  end
+  local function u32(w)
+    kazi_kontrol()
+    local rd=w&31
+    if M.kazi_ofset[rd] then
+      local is_st=((w&0x3fc00000)==0x39000000) or ((w&0x3fe00c00)==0x38200800)
+               or ((w&0x3fc00000)==0x29000000) or ((w&0xffc00000)==0xf9800000)
+      if not is_st then M.kazi_ofset[rd]=nil end
+    end
+    local rt2=(w>>10)&31
+    if M.kazi_ofset[rt2] and ((w&0x3fc00000)==0x29400000) then M.kazi_ofset[rt2]=nil end
+    u32_raw(w)
+    M.kazi_konum=E.kod_boy()
+  end
 
   function M.kazi(i) return H.kazi[i] end
 
@@ -1802,6 +2488,30 @@ function A.yeni(f,E,H)
       if o<4096 then u32(0x910003a0|(o<<10)|d)
       else u32(0x914003a0|((o//4096)<<10)|d)
         if o%4096~=0 then u32(0x91000000|((o%4096)<<10)|(d<<5)|d) end end
+    elseif t.op=='topla' then
+      local v,rn=t.remat_imm,t.remat_reg
+      if v>=0 and v<4096 then u32(0x91000000|(v<<10)|(rn<<5)|d)
+      elseif v<0 and v>-4096 then u32(0xd1000000|((-v)<<10)|(rn<<5)|d)
+      elseif v>=4096 and v<16777216 then
+        u32(0x91400000|((v>>12)<<10)|(rn<<5)|d)
+        if (v&4095)~=0 then u32(0x91000000|((v&4095)<<10)|(d<<5)|d) end
+      else
+        local w=-v
+        u32(0xd1400000|((w>>12)<<10)|(rn<<5)|d)
+        if (w&4095)~=0 then u32(0xd1000000|((w&4095)<<10)|(d<<5)|d) end
+      end
+    elseif t.op=='sola' then
+      local k,rn=t.remat_imm,t.remat_reg
+      u32(0xd3400000|(((64-k)%64)<<16)|((63-k)<<10)|(rn<<5)|d)
+    elseif t.op=='carp' then
+      local sv,rn=t.remat_imm,t.remat_reg
+      if (sv&(sv-1))==0 then
+        local k=0; while (1<<k)~=sv do k=k+1 end
+        u32(0xd3400000|(((64-k)%64)<<16)|((63-k)<<10)|(rn<<5)|d)
+      else
+        local k=0; while (1<<k)~=(sv-1) do k=k+1 end
+        u32(0x8b000000|(rn<<16)|(k<<10)|(rn<<5)|d)
+      end
     else
       E.global_relocations[#E.global_relocations+1]={E.kod_boy(),t.g}
       u32(0x90000000|d); u32(0x91000000|(d<<5)|d)
@@ -1813,15 +2523,73 @@ function A.yeni(f,E,H)
     return M.oku(id,kazi_no)
   end
 
+  function M.oku_hedef(id,d)
+    local r=f.kayit[id]
+    if r then M.tasi(d,r); return end
+    local s=M.sabit_mi(id)
+    if s then E.immediate(s,d); return end
+    local dk=f.dokum[id]
+    if dk then M.yuva_yukle(d,M.yuva_ofset(dk)); return end
+    if f.d[id] and f.d[id].remat then M.remat_uret(f.d[id],d); return end
+    E.immediate(0,d)
+  end
+
   function M.yuva_yukle(r,ofset)
+    local y=M.son_yuk
+    if y and y.ofset==ofset and y.konum==E.kod_boy() and Y.son_isaret_konum~=E.kod_boy() then
+      if y.r==r then return end
+      M.tasi(r,y.r); M.son_yuk={r=r,ofset=ofset,konum=E.kod_boy()}
+      if kazi_kume[r] then M.kazi_ofset[r]=ofset; M.kazi_konum=E.kod_boy() end
+      return
+    end
+    kazi_kontrol()
+    if kazi_kume[r] and M.kazi_ofset[r]==ofset then return end
+    for _,k in ipairs(H.kazi) do
+      if M.kazi_ofset[k]==ofset then
+        M.tasi(r,k); M.son_yuk={r=r,ofset=ofset,konum=E.kod_boy()}
+        if kazi_kume[r] then M.kazi_ofset[r]=ofset; M.kazi_konum=E.kod_boy() end
+        return
+      end
+    end
     if Y.sayac then Y.sayac.dokum=Y.sayac.dokum or {}; Y.sayac.dokum[#Y.sayac.dokum+1]=E.kod_boy() end
     if ofset//8<4096 then u32(0xf9400000|((ofset//8)<<10)|(29<<5)|r)
     else E.immediate(ofset,H.kazi[3]); u32(0xf8606800|(H.kazi[3]<<16)|(29<<5)|r) end
+    M.son_yuk={r=r,ofset=ofset,konum=E.kod_boy()}
+    if kazi_kume[r] then M.kazi_ofset[r]=ofset; M.kazi_konum=E.kod_boy() end
   end
   function M.yuva_sakla(r,ofset)
+    kazi_kontrol()
+    for _,k in ipairs(H.kazi) do if M.kazi_ofset[k]==ofset then M.kazi_ofset[k]=nil end end
+    if M.kayitli_yuva then M.kayitli_yuva[ofset]=nil end
     if Y.sayac then Y.sayac.dokum=Y.sayac.dokum or {}; Y.sayac.dokum[#Y.sayac.dokum+1]=-E.kod_boy() end
     if ofset//8<4096 then u32(0xf9000000|((ofset//8)<<10)|(29<<5)|r)
     else E.immediate(ofset,H.kazi[3]); u32(0xf8206800|(H.kazi[3]<<16)|(29<<5)|r) end
+    if ofset//8<4096 or r~=H.kazi[3] then
+      M.son_yuk={r=r,ofset=ofset,konum=E.kod_boy()}
+      if kazi_kume[r] then M.kazi_ofset[r]=ofset; M.kazi_konum=E.kod_boy() end
+    else M.son_yuk=nil end
+  end
+  function M.yuva_sakla_toplu(yaz)
+    table.sort(yaz,function(a,b) return a[2]<b[2] end)
+    local i=1
+    while i<=#yaz do
+      local a,b=yaz[i],yaz[i+1]
+      local oa=M.yuva_ofset(a[2])
+      if b and b[2]==a[2]+8 and oa>=0 and oa<=504 and oa%8==0 then
+        kazi_kontrol()
+        for _,k in ipairs(H.kazi) do if M.kazi_ofset[k]==oa or M.kazi_ofset[k]==oa+8 then M.kazi_ofset[k]=nil end end
+        if Y.sayac then Y.sayac.dokum=Y.sayac.dokum or {}; Y.sayac.dokum[#Y.sayac.dokum+1]=-E.kod_boy() end
+        u32(0xa9000000|((oa//8)<<15)|(b[1]<<10)|(29<<5)|a[1])
+        if M.kayitli_yuva then
+          M.kayitli_yuva[oa]=a[3]; M.kayitli_yuva[oa+8]=b[3]
+        end
+        i=i+2
+      else
+        M.yuva_sakla(a[1],oa)
+        if M.kayitli_yuva and a[3] then M.kayitli_yuva[oa]=a[3] end
+        i=i+1
+      end
+    end
   end
 
   function M.hedef(id)
@@ -1830,7 +2598,7 @@ function A.yeni(f,E,H)
     return H.kazi[1]
   end
   function M.hedef_bitir(id,r)
-    local d=f.dokum[id]
+    local d=f.dokum[id] or (f.tanimda_sakla and f.tanimda_sakla[id])
     if d then M.yuva_sakla(r,M.yuva_ofset(d)) end
   end
 
@@ -1845,15 +2613,20 @@ function A.yeni(f,E,H)
     local m=c-1
     if m>0 and (m&(m-1))==0 then
       local b=0; while (1<<b)~=m do b=b+1 end
-      if b>=1 and b<64 and a<64 then return b,a end
+      if b>=1 and b<64 and a<64 then return b,a,false end
+    end
+    local p=c+1
+    if p>=4 and (p&(p-1))==0 then
+      local b=0; while (1<<b)~=p do b=b+1 end
+      if b>=2 and a+b<64 then return b,a,true end
     end
   end
   function M.ikili_uret(t,d)
     local op=t.op
     if t.madd then
       local c=f.d[t.madd]
-      local b,a=M.carp_ayrisim(M.sabit_mi(c.b))
-      if b and op=='topla' and Y.carp_ayir then
+      local b,a,eksi=M.carp_ayrisim(M.sabit_mi(c.b))
+      if b and not eksi and op=='topla' and Y.carp_ayir then
 
         local rx=M.oku(c.a,1); local k=H.kazi[2]
         u32(0x8b000000|(rx<<16)|(b<<10)|(rx<<5)|k)
@@ -1867,6 +2640,10 @@ function A.yeni(f,E,H)
     if t.ubfx then
       local x=f.d[t.ubfx[1]]; local k,n=t.ubfx[2],t.ubfx[3]
       u32(0xd3400000|(k<<16)|((k+n-1)<<10)|(M.oku(x.a,1)<<5)|d); return
+    end
+    if t.ubfiz then
+      local x=f.d[t.ubfiz[1]]; local k,n=t.ubfiz[2],t.ubfiz[3]
+      u32(0xd3400000|(((64-k)%64)<<16)|((n-1)<<10)|(M.oku(x.a,1)<<5)|d); return
     end
     if t.kaydir then
       local x=f.d[t.kaydir[1]]
@@ -1906,11 +2683,17 @@ function A.yeni(f,E,H)
         return
       end
     elseif op=='carp' then
-      local cb,ca=M.carp_ayrisim(sa)
+      local cb,ca,eksi=M.carp_ayrisim(sa)
       if cb and Y.carp_ayir then
         local rn=M.oku(t.a,1)
-        u32(0x8b000000|(rn<<16)|(cb<<10)|(rn<<5)|d)
-        if ca>0 then u32(0xd3400000|(((64-ca)%64)<<16)|((63-ca)<<10)|(d<<5)|d) end
+        if eksi then
+          local k=H.kazi[2]; local s1=ca+cb
+          u32(0xd3400000|(((64-s1)%64)<<16)|((63-s1)<<10)|(rn<<5)|k)
+          u32(0xcb000000|(rn<<16)|(ca<<10)|(k<<5)|d)
+        else
+          u32(0x8b000000|(rn<<16)|(cb<<10)|(rn<<5)|d)
+          if ca>0 then u32(0xd3400000|(((64-ca)%64)<<16)|((63-ca)<<10)|(d<<5)|d) end
+        end
         return
       end
       if sa and sa>0 and (sa&(sa-1))==0 then
@@ -2004,6 +2787,15 @@ function A.yeni(f,E,H)
       local o=M.yuva_ofset(tt.ofset)+ofset
       if o>=0 and o%genislik==0 and o//genislik<4096 then return 29,o//genislik,nil end
     end
+
+    if E.exe and tt.op=='genel_adres' and not f.kayit[taban] and not f.dokum[taban]
+       and tt.g and not tt.g.text_label and indeks and ofset~=0
+       and ofset>=-16777216 and ofset<16777216 then
+      local k=H.kazi[kazi_no]
+      E.global_relocations[#E.global_relocations+1]={E.kod_boy(),tt.g,extra=ofset}
+      u32(0x90000000|k); u32(0x91000000|(k<<5)|k)
+      return k,nil,M.oku(indeks,kazi_no==1 and 2 or 1)
+    end
     local rn=M.oku(taban,kazi_no)
     if indeks then
       if ofset~=0 then
@@ -2037,9 +2829,15 @@ function A.yeni(f,E,H)
   end
 
   function M.yukle_uret(t,d)
-    if t.genel then
+    local gen=t.genel
+    if not gen and E.exe and not t.c and t.a then
+      local g=f.d[t.a]; local w=t.bit//8; local o=t.ofset or 0
+      if g and g.op=='genel_adres' and g.remat and not f.kayit[t.a] and g.g and not g.g.text_label
+         and o>=0 and o%w==0 and o<16777216 then gen=g end
+    end
+    if gen then
       local op=(t.isaretli and A.yukle_imm_s or A.yukle_imm)[t.bit]|(d<<5)|d
-      E.global_relocations[#E.global_relocations+1]={E.kod_boy(),t.genel.g,opcode=op,width=t.bit//8,extra=t.ofset or 0}
+      E.global_relocations[#E.global_relocations+1]={E.kod_boy(),gen.g,opcode=op,width=t.bit//8,extra=t.ofset or 0}
       u32(0x90000000|d); u32(op); return
     end
     local rn,imm,ri=M.adres_kur(t,1)
@@ -2053,10 +2851,16 @@ function A.yeni(f,E,H)
   end
 
   function M.sakla_uret(t)
-    if t.genel then
+    local gen=t.genel
+    if not gen and E.exe and not t.c and t.a and t.b~=t.a then
+      local g=f.d[t.a]; local w=t.bit//8; local o=t.ofset or 0
+      if g and g.op=='genel_adres' and g.remat and not f.kayit[t.a] and g.g and not g.g.text_label
+         and o>=0 and o%w==0 and o<16777216 then gen=g end
+    end
+    if gen then
       local rv=M.oku_z(t.b,3); local ra=H.kazi[1]
       local op=A.sakla_imm[t.bit]|(ra<<5)|rv
-      E.global_relocations[#E.global_relocations+1]={E.kod_boy(),t.genel.g,opcode=op,width=t.bit//8,extra=t.ofset or 0}
+      E.global_relocations[#E.global_relocations+1]={E.kod_boy(),gen.g,opcode=op,width=t.bit//8,extra=t.ofset or 0}
       u32(0x90000000|ra); u32(op); return
     end
     local rn,imm,ri=M.adres_kur(t,1)
@@ -2068,22 +2872,24 @@ function A.yeni(f,E,H)
 
   function M.paralel(cift)
 
-    local kalan={}
+    local kalan,yukler={},{}
     for _,c in ipairs(cift) do
-      if c[2]~=c[1] or c[3] or c[5] then kalan[#kalan+1]=c end
+      if c[2]~=c[1] or c[3] or c[5] then
+        if c[4] then yukler[#yukler+1]=c else kalan[#kalan+1]=c end
+      end
     end
+    local function kaynak_r(o) return o[2] or (o[5] and o[5].remat_reg) end
     local guvenli=true
     while #kalan>0 and guvenli do
       guvenli=false
       for i,c in ipairs(kalan) do
         local engel=false
         for j,o in ipairs(kalan) do
-          if i~=j and o[2]==c[1] then engel=true end
+          if i~=j and kaynak_r(o)==c[1] then engel=true end
         end
         if not engel then
           if c[3]~=nil then E.immediate(c[3],c[1])
           elseif c[5] then M.remat_uret(c[5],c[1])
-          elseif c[4] then M.yuva_yukle(c[1],c[4])
           else M.tasi(c[1],c[2]) end
           table.remove(kalan,i); guvenli=true; break
         end
@@ -2091,16 +2897,38 @@ function A.yeni(f,E,H)
       if not guvenli and #kalan>0 then
 
         local c=kalan[1]
+        for _,o in ipairs(kalan) do if kaynak_r(o) then c=o; break end end
+        local s=kaynak_r(c)
         local k=H.kazi[3]
-        M.tasi(k,c[2])
-        for _,o in ipairs(kalan) do if o[2]==c[2] then o[2]=k end end
+        M.tasi(k,s)
+        for _,o in ipairs(kalan) do
+          if o[2]==s then o[2]=k
+          elseif o[5] and o[5].remat_reg==s then
+            local nt={}; for kk,vv in pairs(o[5]) do nt[kk]=vv end
+            nt.remat_reg=k; o[5]=nt
+          end
+        end
         guvenli=true
+      end
+    end
+    if #yukler>0 then
+      table.sort(yukler,function(a,b) return a[4]<b[4] end)
+      local i=1
+      while i<=#yukler do
+        local a,b=yukler[i],yukler[i+1]
+        local oa=a[4]
+        if b and b[4]==oa+8 and oa>=0 and oa<=504 and oa%8==0 and a[1]~=b[1] then
+          if Y.sayac then Y.sayac.dokum=Y.sayac.dokum or {}; Y.sayac.dokum[#Y.sayac.dokum+1]=E.kod_boy() end
+          u32(0xa9400000|((oa//8)<<15)|(b[1]<<10)|(29<<5)|a[1]); i=i+2
+        else
+          M.yuva_yukle(a[1],oa); i=i+1
+        end
       end
     end
   end
 
   function M.phi_tasi(b,s)
-    local cift={}
+    local cift,dok_yaz,ts_yaz={},{},{}
     for _,id in ipairs(s.k) do
       local t=f.d[id]
       if t.op~='phi' then break end
@@ -2114,24 +2942,60 @@ function A.yeni(f,E,H)
           elseif f.kayit[kaynak] then cift[#cift+1]={hd,f.kayit[kaynak]}
           elseif f.d[kaynak].remat then cift[#cift+1]={hd,nil,nil,nil,f.d[kaynak]}
           else cift[#cift+1]={hd,nil,nil,M.yuva_ofset(f.dokum[kaynak])} end
+          if kaynak~=id and f.tanimda_sakla and f.tanimda_sakla[id] then
+            ts_yaz[#ts_yaz+1]={hd,f.tanimda_sakla[id]}
+          end
         elseif f.dokum[id] then
-          local r=M.oku(kaynak,1)
-          M.yuva_sakla(r,M.yuva_ofset(f.dokum[id]))
+          if not f.kayit[kaynak] and f.dokum[kaynak]==f.dokum[id] then
+
+          elseif sv==0 then
+            dok_yaz[#dok_yaz+1]={31,f.dokum[id]}
+          elseif f.kayit[kaynak] then
+            dok_yaz[#dok_yaz+1]={f.kayit[kaynak],f.dokum[id]}
+          else
+            local r=M.oku(kaynak,1)
+            M.yuva_sakla(r,M.yuva_ofset(f.dokum[id]))
+          end
         end
       end
     end
+    if #dok_yaz>0 then M.yuva_sakla_toplu(dok_yaz) end
     M.paralel(cift)
+    if #ts_yaz>0 then M.yuva_sakla_toplu(ts_yaz) end
   end
 
   local abi_reg={0,1,2,3,4,5,6,7}
 
   function M.kaydet(t)
     local L=f.cagri_kaydet and f.cagri_kaydet[t.konum]
-    if L then for _,x in ipairs(L) do M.yuva_sakla(x[1],M.yuva_ofset(x[2])) end end
+    if L then
+      local yaz={}
+      for _,x in ipairs(L) do
+        local oa=M.yuva_ofset(x[2])
+        if x[4]~=false and not (M.kayitli_yuva and x[3] and M.kayitli_yuva[oa]==x[3]) then
+          yaz[#yaz+1]=x
+        end
+      end
+      if #yaz>0 then M.yuva_sakla_toplu(yaz) end
+    end
     return L
   end
   function M.geri_yukle(L)
-    if L then for _,x in ipairs(L) do M.yuva_yukle(x[1],M.yuva_ofset(x[2])) end end
+    if L then
+      local yuk={}
+      for _,x in ipairs(L) do if x[5]~=false then yuk[#yuk+1]=x end end
+      local i=1
+      while i<=#yuk do
+        local a,b=yuk[i],yuk[i+1]
+        local oa=M.yuva_ofset(a[2])
+        if b and b[2]==a[2]+8 and oa>=0 and oa<=504 and oa%8==0 and a[1]~=b[1] then
+          if Y.sayac then Y.sayac.dokum=Y.sayac.dokum or {}; Y.sayac.dokum[#Y.sayac.dokum+1]=E.kod_boy() end
+          u32(0xa9400000|((oa//8)<<15)|(b[1]<<10)|(29<<5)|a[1]); i=i+2
+        else
+          M.yuva_yukle(a[1],oa); i=i+1
+        end
+      end
+    end
   end
   function M.cagri_uret(t,d)
     local L=M.kaydet(t)
@@ -2307,10 +3171,15 @@ function A.yeni(f,E,H)
     local op=t.op
     if op=='sabit' then
 
-      if f.kayit[t.id] then E.immediate(t.s,f.kayit[t.id]) end
+      if f.kayit[t.id] then
+        E.immediate(t.s,f.kayit[t.id])
+        if f.tanimda_sakla and f.tanimda_sakla[t.id] then
+          M.yuva_sakla(f.kayit[t.id],M.yuva_ofset(f.tanimda_sakla[t.id]))
+        end
+      end
       return
     end
-    if op=='phi' or op=='param' or t.kaynasik then return end
+    if op=='phi' or op=='param' or t.kaynasik or t.remat then return end
     local d=M.hedef(t.id)
     if op=='topla' or op=='cikar' or op=='carp' or op=='ve' or op=='veya'
        or op=='xor' or op=='sola' or op=='saga' then M.ikili_uret(t,d)
@@ -2324,14 +3193,30 @@ function A.yeni(f,E,H)
 
         local k=f.d[t.kaynasik_kiyas]; c=(k.isaretsiz and A.kosul_u or A.kosul)[k.iliski]
       elseif t.kaynasik_kiyas then c=M.kiyas_uret(f.d[t.kaynasik_kiyas])
+      elseif t.tst then c=M.kiyas_uret({tst=t.tst,tst_bit=t.tst_bit,iliski='!='})
       else u32(0xf100001f|(M.oku(t.a,1)<<5)); c=1 end
-      u32(0x9a800000|(M.oku_z(t.c,2)<<16)|(c<<12)|(M.oku_z(t.b,3)<<5)|d)
+      if t.csop then
+        local rn=M.oku_z(t.csop[2],2)
+        local cc=t.csop[3] and (c~1) or c
+        u32(t.csop[1]|(rn<<16)|(cc<<12)|(rn<<5)|d)
+      else
+      local sb=not f.kayit[t.b] and M.sabit_mi(t.b)
+      local sc=not f.kayit[t.c] and M.sabit_mi(t.c)
+      if sb==1 and sc==0 then u32(0x9a9f07e0|((c~1)<<12)|d)
+      elseif sb==0 and sc==1 then u32(0x9a9f07e0|(c<<12)|d)
+      elseif sb==-1 and sc==0 then u32(0xda9f03e0|((c~1)<<12)|d)
+      elseif sb==0 and sc==-1 then u32(0xda9f03e0|(c<<12)|d)
+      elseif sb==1 then u32(0x9a800400|(31<<16)|((c~1)<<12)|(M.oku_z(t.c,2)<<5)|d)
+      elseif sc==1 then u32(0x9a800400|(31<<16)|(c<<12)|(M.oku_z(t.b,3)<<5)|d)
+      elseif sb==-1 then u32(0xda800000|(31<<16)|((c~1)<<12)|(M.oku_z(t.c,2)<<5)|d)
+      elseif sc==-1 then u32(0xda800000|(31<<16)|(c<<12)|(M.oku_z(t.b,3)<<5)|d)
+      else u32(0x9a800000|(M.oku_z(t.c,2)<<16)|(c<<12)|(M.oku_z(t.b,3)<<5)|d) end
+      end
     elseif op=='genislet' then M.genislet_uret(t,d)
     elseif op=='tersle' then u32(0xcb0003e0|(M.oku(t.a,1)<<16)|d)
     elseif op=='bitnot' then u32(0xaa2003e0|(M.oku(t.a,1)<<16)|d)
     elseif op=='yukle' then M.yukle_uret(t,d)
     elseif op=='sakla' then M.sakla_uret(t); return
-    elseif (op=='yuva_adres' or op=='genel_adres') and t.remat then return
     elseif op=='yuva_adres' then
       local o=M.yuva_ofset(t.ofset)
       if o<4096 then u32(0x910003a0|(o<<10)|d)
@@ -2367,7 +3252,17 @@ function A.yeni(f,E,H)
       u32(0x9bc07c00|(M.oku(t.b,2)<<16)|(M.oku(t.a,1)<<5)|d)
     elseif op=='carp_yuksek_s' then
       u32(0x9b407c00|(M.oku(t.b,2)<<16)|(M.oku(t.a,1)<<5)|d)
-    elseif op=='ongetir' then u32(0xf9800000|(M.oku(t.a,1)<<5)); return
+    elseif op=='ongetir' then
+      local o=t.ofset or 0
+      local rn=M.oku(t.a,1)
+      if o>=0 and o%8==0 and o//8<4096 then
+        u32(0xf9800000|((o//8)<<10)|(rn<<5))
+      else
+        local k=H.kazi[2]
+        E.immediate(o,k); u32(0x8b000000|(k<<16)|(rn<<5)|k)
+        u32(0xf9800000|(k<<5))
+      end
+      return
     elseif op=='bekle' then u32(0xd503203f); return
     elseif op=='ftopla' or op=='fcikar' or op=='fcarp' or op=='fbol'
         or op=='fkiyas' or op=='fkarekok' or op=='fters' then M.float_uret(t,d)
@@ -2392,7 +3287,7 @@ function A.yeni(f,E,H)
       while n-o>=32 and o<=992 do u32(0xad000000|((o//16)<<15)|(0<<10)|(rd<<5)|0); o=o+32 end
       while n-o>=16 do u32(0x3d800000|((o//16)<<10)|(rd<<5)|0); o=o+16 end
       while n-o>=8 do u32(0xf9000000|((o//8)<<10)|(rd<<5)|31); o=o+8 end
-      M.tasi(d,rd); return
+      if f.kayit[t.id] or f.dokum[t.id] then M.tasi(d,rd) end; return
     end
     if t.op=='bkopya' and not t.tasi and n>=64 then
 
@@ -2415,7 +3310,7 @@ function A.yeni(f,E,H)
         local r=H.kazi[3]
         u32(0xf9400000|((o//8)<<10)|(rs<<5)|r); u32(0xf9000000|((o//8)<<10)|(rd<<5)|r); o=o+8
       end
-      M.tasi(d,rd); return
+      if f.kayit[t.id] or f.dokum[t.id] then M.tasi(d,rd) end; return
     end
     if t.op=='bsifir' then
       if n>=16 then u32(0x6e201c00) end
@@ -2451,7 +3346,7 @@ function A.yeni(f,E,H)
         end
       end
     end
-    M.tasi(d,rd)
+    if f.kayit[t.id] or f.dokum[t.id] then M.tasi(d,rd) end
   end
 
   function M.hedef_coz(b)
@@ -2460,9 +3355,59 @@ function A.yeni(f,E,H)
     return b
   end
   function M.kosul_uret(son,sonraki)
-    son={a=son.a,kaynasik_kiyas=son.kaynasik_kiyas,dogru=M.hedef_coz(son.dogru),yanlis=M.hedef_coz(son.yanlis)}
+    son={a=son.a,kaynasik_kiyas=son.kaynasik_kiyas,tst=son.tst,tst_bit=son.tst_bit,
+         dogru=M.hedef_coz(son.dogru),yanlis=M.hedef_coz(son.yanlis)}
+    if not son.kaynasik_kiyas and not son.tst then
+      local sv=M.sabit_mi(son.a)
+      if sv~=nil then
+        local h=(sv~=0) and son.dogru or son.yanlis
+        if h~=sonraki then E.jump(h.etiket) end
+        return
+      end
+    end
 
-    if Y.cbz_ok then
+    if M.tbz_ok and E.tbz then
+      local function tek_bit(m)
+        if not m or m==0 or (m&(m-1))~=0 then return nil end
+        if m==math.mininteger then return 63 end
+        local b=0; while (1<<b)~=m do b=b+1 end; return b
+      end
+      local tr,tbit,sifir_mi
+      if son.tst then
+        if son.tst_bit then
+          local ra=M.oku(son.tst_bit[1],1); local rb=M.oku(son.tst_bit[2],2)
+          local k=H.kazi[3]; u32(0x9ac02400|(rb<<16)|(ra<<5)|k)
+          tr,tbit,sifir_mi=k,0,false
+        else
+          local v=f.d[son.tst]; local b=tek_bit(M.sabit_mi(v.b))
+          if b then tr,tbit,sifir_mi=M.oku(v.a,1),b,false end
+        end
+      elseif son.kaynasik_kiyas then
+        local k=f.d[son.kaynasik_kiyas]
+        if k.op=='kiyas' then
+          if k.tst_bit and (k.iliski=='==' or k.iliski=='!=') then
+            local ra=M.oku(k.tst_bit[1],1); local rb=M.oku(k.tst_bit[2],2)
+            local kk=H.kazi[3]; u32(0x9ac02400|(rb<<16)|(ra<<5)|kk)
+            tr,tbit,sifir_mi=kk,0,(k.iliski=='==')
+          elseif k.tst and (k.iliski=='==' or k.iliski=='!=') then
+            local v=f.d[k.tst]; local b=tek_bit(M.sabit_mi(v.b))
+            if b then tr,tbit,sifir_mi=M.oku(v.a,1),b,(k.iliski=='==') end
+          elseif not k.tst and not k.kaydir and not k.isaretsiz and M.sabit_mi(k.b)==0
+                 and (k.iliski=='<' or k.iliski=='>=') then
+            tr,tbit,sifir_mi=M.oku(k.a,1),63,(k.iliski=='>=')
+          end
+        end
+      end
+      if tr then
+        local function dal(l,sifir) if sifir then E.tbz(tr,tbit,l) else E.tbnz(tr,tbit,l) end end
+        if sonraki==son.yanlis then dal(son.dogru.etiket,sifir_mi)
+        elseif sonraki==son.dogru then dal(son.yanlis.etiket,not sifir_mi)
+        else dal(son.dogru.etiket,sifir_mi); E.jump(son.yanlis.etiket) end
+        return
+      end
+    end
+
+    if Y.cbz_ok and not son.tst then
       local r,sifir_mi
       if son.kaynasik_kiyas then
         local k=f.d[son.kaynasik_kiyas]
@@ -2481,6 +3426,7 @@ function A.yeni(f,E,H)
     end
     local c
     if son.kaynasik_kiyas then c=M.kiyas_uret(f.d[son.kaynasik_kiyas])
+    elseif son.tst then c=M.kiyas_uret({tst=son.tst,tst_bit=son.tst_bit,iliski='!='})
     else u32(0xf100001f|(M.oku(son.a,1)<<5)); c=1 end
     if sonraki==son.yanlis then
       E.kosul_dal(son.dogru.etiket,c)
@@ -2509,6 +3455,7 @@ function A.yeni(f,E,H)
   function M.blok_uret(b,sonraki)
     Y.hiza_iste(f,E,b,H)
     E.mark(b.etiket)
+    M.kayitli_yuva={}; M.son_yuk=nil; M.kazi_ofset={}; M.kazi_konum=E.kod_boy()
     local sayac_kayit
     if Y.sayac and E.sayac_global then
       local L=Y.sayac.liste; local idx=#L
@@ -2518,9 +3465,51 @@ function A.yeni(f,E,H)
       sayac_kayit={f.ad,b.no,E.kod_boy()}; L[idx+1]=sayac_kayit
     end
     local n=#b.k
-    for i=1,n do
+    local function cift_taban(t)
+      if t.genel or t.c or t.bit~=64 then return nil end
+      local rn=f.kayit[t.a]
+      if rn then return rn,t.ofset or 0 end
+      local ta=f.d[t.a]
+      if ta and ta.op=='yuva_adres' and not f.dokum[t.a] then
+        return 29,M.yuva_ofset(ta.ofset)+(t.ofset or 0)
+      end
+    end
+    local i=1
+    while i<=n do
       local t=f.d[b.k[i]]
-      if not Y.terminal[t.op] then M.komut(t,b) end
+      if not Y.terminal[t.op] then
+        local t2=(i<n) and f.d[b.k[i+1]]
+        local birlesti=false
+        if t2 and not Y.terminal[t2.op] and not t.kaynasik and not t2.kaynasik and t.op==t2.op then
+          if t.op=='yukle' then
+            local rn1,o1=cift_taban(t); local rn2,o2=cift_taban(t2)
+            local d1,d2=f.kayit[t.id],f.kayit[t2.id]
+            if rn1 and rn1==rn2 and d1 and d2 and d1~=d2 and d1~=rn1 then
+              if o2==o1+8 and o1>=0 and o1<=504 and o1%8==0 then
+                u32(0xa9400000|((o1//8)<<15)|(d2<<10)|(rn1<<5)|d1)
+                M.hedef_bitir(t.id,d1); M.hedef_bitir(t2.id,d2); birlesti=true
+              elseif o1==o2+8 and o2>=0 and o2<=504 and o2%8==0 then
+                u32(0xa9400000|((o2//8)<<15)|(d1<<10)|(rn1<<5)|d2)
+                M.hedef_bitir(t.id,d1); M.hedef_bitir(t2.id,d2); birlesti=true
+              end
+            end
+          elseif t.op=='sakla' then
+            local rn1,o1=cift_taban(t); local rn2,o2=cift_taban(t2)
+            local r1=f.kayit[t.b] or (M.sabit_mi(t.b)==0 and 31 or nil)
+            local r2=f.kayit[t2.b] or (M.sabit_mi(t2.b)==0 and 31 or nil)
+            if rn1 and rn1==rn2 and r1 and r2 then
+              if o2==o1+8 and o1>=0 and o1<=504 and o1%8==0 then
+                if rn1==29 and M.kayitli_yuva then M.kayitli_yuva[o1]=nil; M.kayitli_yuva[o1+8]=nil end
+                u32(0xa9000000|((o1//8)<<15)|(r2<<10)|(rn1<<5)|r1); birlesti=true
+              elseif o1==o2+8 and o2>=0 and o2<=504 and o2%8==0 then
+                if rn1==29 and M.kayitli_yuva then M.kayitli_yuva[o2]=nil; M.kayitli_yuva[o2+8]=nil end
+                u32(0xa9000000|((o2//8)<<15)|(r1<<10)|(rn1<<5)|r2); birlesti=true
+              end
+            end
+          end
+        end
+        if birlesti then i=i+2 else M.komut(t,b); i=i+1 end
+      else i=i+1 end
     end
     local son=f.d[b.k[n]]
     if not son or not Y.terminal[son.op] then return end
@@ -2534,8 +3523,7 @@ function A.yeni(f,E,H)
     elseif son.op=='kosul' then
       M.kosul_uret(son,sonraki)
     elseif son.op=='don' then
-      local sv=M.sabit_mi(son.a)
-      if sv then E.immediate(sv,0) else M.tasi(0,M.oku(son.a,1)) end
+      M.oku_hedef(son.a,0)
       if f.cercevesiz then u32(0xd65f03c0) else E.jump(f.bitis) end
     elseif son.op=='tuzak' then u32(0xd4200000) end
   end
@@ -2621,7 +3609,7 @@ function A.yeni(f,E,H)
     E.mark(f.giris_etiketi)
     kap(true)
 
-    local cift={}
+    local cift,ts_yaz={},{}
     for _,b in ipairs(f.duz) do
       for _,id in ipairs(b.k) do
         local t=f.d[id]
@@ -2641,12 +3629,29 @@ function A.yeni(f,E,H)
               M.yuva_sakla(r,M.yuva_ofset(f.dokum[id]))
             end
           end
+          if hd and f.tanimda_sakla and f.tanimda_sakla[id] then
+            ts_yaz[#ts_yaz+1]={hd,f.tanimda_sakla[id]}
+          end
         end
       end
     end
     M.paralel(cift)
+    if #ts_yaz>0 then M.yuva_sakla_toplu(ts_yaz) end
     M.duz_sira={}
-    for i,b in ipairs(f.duz) do M.duz_sira[b]=i end
+    local tahmini=0
+    for i,b in ipairs(f.duz) do
+      M.duz_sira[b]=i
+      if Y.sayac then tahmini=tahmini+5 end
+      for _,id in ipairs(b.k) do
+        local t=f.d[id]; local op=t.op
+        if op=='ic' then tahmini=tahmini+600
+        elseif op=='bkopya' or op=='bsifir' then tahmini=tahmini+((t.boy or 64)//8)+8
+        elseif op=='phi' then tahmini=tahmini+0.5
+        elseif op=='sabit' or op=='param' or t.kaynasik or t.remat then
+        else tahmini=tahmini+2.0 end
+      end
+    end
+    M.tbz_ok=(os.getenv('YB_TBZ')~='0') and tahmini<6400
     M.elenen={}
     if Y.bos_blok_ele then
       for i,b in ipairs(f.duz) do
@@ -2665,7 +3670,9 @@ function A.yeni(f,E,H)
             for _,g in ipairs(p.girdi) do if g[1]==b then kaynak=g[2] end end
             if kaynak then
               local rp,rk=f.kayit[id],f.kayit[kaynak]
-              if not (rp and rk and rp==rk) and not (not rp and not f.dokum[id]) then bos=false end
+              local ayni_yuva=(not rp and not rk and f.dokum[id] and f.dokum[kaynak]==f.dokum[id])
+              if (not (rp and rk and rp==rk) and not (not rp and not f.dokum[id]) and not ayni_yuva)
+                 or (kaynak~=id and f.tanimda_sakla and f.tanimda_sakla[id]) then bos=false end
             end
           end
           if bos then M.elenen[b]=true end
@@ -3301,6 +4308,7 @@ end
 function Y.hiza_iste(f,E,b,H)
   if not H.x64 and os.getenv('YB_HIZA_ARM')~='1' then return end
   if not (f.dongu_ic and f.dongu_ic[b.no]) then return end
+  if f.profil and (f.profil[b.no] or 0)==0 then return end
 
   local n=tonumber(os.getenv('YB_HIZA_N') or '') or 64
   local ust=tonumber(os.getenv('YB_HIZA_UST') or '') or 16
@@ -3343,29 +4351,185 @@ function Y.dal_tahmin(f,b,sc)
   return 0.5*e+0.25*c
 end
 
-function Y.yerlesim(f)
-  if #f.duz<4 then return end
+function Y.yerlesim(f,H)
   local derin,dongu_bas,dongu_ic=Y.dongu_derinligi(f)
+  f.dongu_derin=derin
+  f.dongu_bas=dongu_bas
+  f.dongu_ic=dongu_ic
+  if #f.duz<4 then return end
   local soguk={}
   for _,b in ipairs(f.duz) do
     local t=b.son and f.d[b.son]
     if t and t.op=='tuzak' then soguk[b.no]=true end
   end
+  local prof_ok=f.profil and Y.profil_yerlesim
 
   local function sicaklik(b,sc)
-    if f.profil and Y.profil_yerlesim then
-      local x=f.profil[sc.no]
-      if x then return x end
+    if prof_ok then
+      local pb=f.profil[b.no]
+      local ps=f.profil[sc.no]
+      if pb and ps then
+        local t=b.son and f.d[b.son]
+        if t and t.op=='kosul' and t.dogru~=t.yanlis then
+          local diger=(sc==t.dogru) and t.yanlis or t.dogru
+          local pd=f.profil[diger.no]
+
+          if #sc.oncul==1 then return ps
+          elseif pd and #diger.oncul==1 then return math.max(0,pb-pd)
+          else return math.min(pb,ps)/math.max(1,#sc.oncul) end
+        end
+        return math.min(pb,ps)
+      end
     end
     if soguk[sc.no] then return 0 end
     if derin[sc.no]<derin[b.no] then return 1 end
     if Y.baskin_mi(f,sc,b) then return 3 end
     return 2+(Y.dal_tahmin_ok and Y.dal_tahmin(f,b,sc) or 0)
   end
-  Y.sirala(f,sicaklik)
-  f.dongu_derin=derin
-  f.dongu_bas=dongu_bas
-  f.dongu_ic=dongu_ic
+  local x64_zincir=os.getenv('YB_ZINCIR_X64')=='1'
+  if not (prof_ok and Y.zincir_yerlesim and (not (H and H.x64) or x64_zincir)) then
+    Y.sirala(f,sicaklik)
+    Y.baskinlik(f)
+    if f.profil and Y.soguk_sona_ok then
+      local sicak,soguk_l={},{}
+      for i,b in ipairs(f.duz) do
+        if i>1 and f.profil[b.no]==0 then soguk_l[#soguk_l+1]=b else sicak[#sicak+1]=b end
+      end
+      for _,b in ipairs(soguk_l) do sicak[#sicak+1]=b end
+      f.duz=sicak
+    end
+    return
+  end
+
+  local giris=f.duz[1]
+  local bw={}
+  if prof_ok then
+    for _,b in ipairs(f.duz) do bw[b]=f.profil[b.no] or 0 end
+  else
+    local sf=Y.statik_frekans(f)
+    for _,b in ipairs(f.duz) do
+      bw[b]=soguk[b.no] and 0 or ((sf[b] or 1e-4)*(1+(derin[b.no] or 0)))
+    end
+  end
+
+  local tier={}
+  local giris_w=prof_ok and (bw[giris] or 0) or 0
+  local esik=Y.soguk_esik or 0
+  for _,b in ipairs(f.duz) do
+    if b==giris then tier[b]=0
+    elseif soguk[b.no] then tier[b]=2
+    elseif prof_ok and Y.soguk_sona_ok then
+      local c=bw[b]
+      if c==0 then tier[b]=2
+      elseif giris_w>0 and esik>0 and c<giris_w*esik then tier[b]=1
+      else tier[b]=0 end
+    else
+      tier[b]=0
+    end
+  end
+
+  for _,b in ipairs(f.duz) do
+    local tb=tier[b]
+    if tb<2 then
+      local d=f.idom and f.idom[b.no]
+      local adim=0
+      while d and d~=b and adim<512 do
+        if tier[d]>tb then tier[d]=tb else break end
+        local nd=f.idom[d.no]
+        if nd==d then break end
+        d=nd; adim=adim+1
+      end
+    end
+  end
+
+  local dongular=Y.dongular(f)
+  local blok_dongu={}
+  for _,b in ipairs(f.duz) do blok_dongu[b]={} end
+  for _,dg in ipairs(dongular) do
+    for _,b in ipairs(dg.sira) do
+      local bd=blok_dongu[b]
+      bd[#bd+1]=dg
+    end
+  end
+  local yerl,duz_yeni={},{}
+  local function hazir_mi(b)
+    if yerl[b] then return false end
+    if b==giris then return true end
+    local d=f.idom and f.idom[b.no]
+    return not d or d==b or yerl[d]==true
+  end
+  local function sec_ardil(cur,t)
+    local en,en_w,en_d,en_bw=nil,-1,-1,-1
+    for _,s in ipairs(cur.ardil) do
+      if tier[s]==t and hazir_mi(s) then
+        local w=sicaklik(cur,s)
+
+        local calinma=false
+        if #s.oncul>=2 then
+          for _,p in ipairs(s.oncul) do
+            if p~=cur and not yerl[p] and tier[p]==t and not Y.baskin_mi(f,s,p) then
+              if sicaklik(p,s)>w*1.5 then calinma=true; break end
+            end
+          end
+        end
+        if not calinma then
+          local sd=(derin[s.no] or 0)>=(derin[cur.no] or 0) and 1 or 0
+          local sbw=bw[s] or 0
+          local iyi=false
+          if not en then iyi=true
+          elseif w~=en_w then iyi=w>en_w
+          elseif sd~=en_d then iyi=sd>en_d
+          elseif sbw~=en_bw then iyi=sbw>en_bw
+          else iyi=s.sira<en.sira end
+          if iyi then en,en_w,en_d,en_bw=s,w,sd,sbw end
+        end
+      end
+    end
+    return en
+  end
+  local function sonraki_tohum(son_cur,t)
+
+    if son_cur then
+      for _,dg in ipairs(blok_dongu[son_cur]) do
+        local en,en_bw=nil,-1
+        for _,b in ipairs(dg.sira) do
+          if tier[b]==t and hazir_mi(b) then
+            local w=bw[b] or 0
+            if not en or w>en_bw or (w==en_bw and b.sira<en.sira) then en,en_bw=b,w end
+          end
+        end
+        if en then return en end
+      end
+    end
+    local en,en_bw=nil,-1
+    for _,b in ipairs(f.duz) do
+      if tier[b]==t and hazir_mi(b) then
+        local w=bw[b] or 0
+        if not en or w>en_bw or (w==en_bw and b.sira<en.sira) then en,en_bw=b,w end
+      end
+    end
+    return en
+  end
+  for t=0,2 do
+    local cur=(t==0 and not yerl[giris]) and giris or sonraki_tohum(nil,t)
+    while cur do
+      while cur do
+        yerl[cur]=true
+        duz_yeni[#duz_yeni+1]=cur
+        local nxt=sec_ardil(cur,t)
+        if not nxt then
+          cur=sonraki_tohum(cur,t)
+          break
+        end
+        cur=nxt
+      end
+    end
+
+    for _,b in ipairs(f.duz) do
+      if tier[b]==t and not yerl[b] then yerl[b]=true; duz_yeni[#duz_yeni+1]=b end
+    end
+  end
+  f.duz=duz_yeni
 end
 
 function Y.cerceve_sec(f,H)
@@ -3396,7 +4560,6 @@ function Y.derle(fn,E,H)
   if (E.opt or 2)>0 then
     Y.sirala(f)
     Y.baskinlik(f)
-    Y.bolme_indir(f); Y.kopyalari_coz(f)
     for tur=1,4 do
       Y.konumla(f)
       local d1=Y.katla(f); Y.kopyalari_coz(f)
@@ -3405,6 +4568,7 @@ function Y.derle(fn,E,H)
       local d4=Y.yeniden_dagit(f); Y.kopyalari_coz(f)
       local d5=Y.yuk_ele(f); Y.kopyalari_coz(f)
       local d6=Y.phi_temizle(f); Y.kopyalari_coz(f)
+      local d9=Y.bolme_indir(f); if d9 then Y.kopyalari_coz(f) end
       Y.olu_ele(f)
       local d8=Y.cfg_sadelestir(f)
       if d8 then Y.kopyalari_coz(f); Y.phi_temizle(f); Y.kopyalari_coz(f); Y.olu_ele(f); Y.sirala(f); Y.baskinlik(f) end
@@ -3414,7 +4578,7 @@ function Y.derle(fn,E,H)
         Y.phi_temizle(f); Y.kopyalari_coz(f); Y.olu_ele(f)
         Y.sirala(f); Y.baskinlik(f)
       end
-      if not (d1 or d2 or d3 or d4 or d5 or d6 or d7) then break end
+      if not (d1 or d2 or d3 or d4 or d5 or d6 or d7 or d9) then break end
     end
     if Y.kosul_donustur(f) then
       Y.kopyalari_coz(f); Y.olu_ele(f)
@@ -3428,19 +4592,30 @@ function Y.derle(fn,E,H)
       end
     end
     Y.bellek_indir(f,H)
-    Y.adres_katla(f)
+    Y.adres_katla(f,H)
     Y.olu_ele(f)
     if Y.bellek_terfi(f) then Y.kopyalari_coz(f); Y.phi_temizle(f); Y.kopyalari_coz(f); Y.olu_ele(f) end
     Y.licm(f)
     Y.olu_ele(f)
 
     Y.konumla(f)
-    if Y.gvn(f) then Y.kopyalari_coz(f); Y.olu_ele(f) end
+    local g1=Y.gvn(f); if g1 then Y.kopyalari_coz(f) end
+    local g2=Y.yuk_ele(f); if g2 then Y.kopyalari_coz(f) end
+    if g1 or g2 then Y.olu_ele(f) end
   end
   if os.getenv('YB_SONDOKUM')==f.ad then io.stderr:write(Y.dokum(f),'\n') end
   H=Y.cerceve_sec(f,H)
-  if (E.opt or 2)>0 and Y.birlesim_duzlestir(f) then Y.kopyalari_coz(f); Y.olu_ele(f) end
-  if (E.opt or 2)>0 and Y.kuyruk_cogalt(f) then Y.kopyalari_coz(f); Y.phi_temizle(f); Y.kopyalari_coz(f); Y.olu_ele(f) end
+  if (E.opt or 2)>0 then
+    local bd=Y.birlesim_duzlestir(f)
+    if bd then Y.kopyalari_coz(f); Y.olu_ele(f) end
+    local kc=Y.kuyruk_cogalt(f)
+    if kc then
+      Y.kopyalari_coz(f); Y.phi_temizle(f); Y.kopyalari_coz(f)
+      if Y.katla(f) then Y.kopyalari_coz(f) end
+      if Y.cfg_sadelestir(f) then Y.kopyalari_coz(f); Y.phi_temizle(f); Y.kopyalari_coz(f) end
+      Y.olu_ele(f)
+    end
+  end
   Y.kenar_bol(f)
   Y.sirala(f)
 
@@ -3448,16 +4623,7 @@ function Y.derle(fn,E,H)
   if Y.sayac then Y.sayac.imza=Y.sayac.imza or {}; Y.sayac.imza[f.ad]=f.profil_imza end
   f.profil=nil
   if Y.profil and Y.profil[f.ad] and Y.profil[f.ad].imza==f.profil_imza then f.profil=Y.profil[f.ad].b end
-  if (E.opt or 2)>0 then Y.baskinlik(f); Y.yerlesim(f); Y.baskinlik(f) end
-  if f.profil and Y.soguk_sona_ok then
-
-    local sicak,soguk={},{}
-    for i,b in ipairs(f.duz) do
-      if i>1 and f.profil[b.no]==0 then soguk[#soguk+1]=b else sicak[#sicak+1]=b end
-    end
-    for _,b in ipairs(soguk) do sicak[#sicak+1]=b end
-    f.duz=sicak
-  end
+  if (E.opt or 2)>0 then Y.baskinlik(f); Y.yerlesim(f,H) end
   if (E.opt or 2)>0 then Y.kiyas_cogalt(f,H) end
   Y.kullanim(f)
   Y.kaynastir(f,H)
@@ -3481,7 +4647,7 @@ function Y.derle(fn,E,H)
       end
     end
   end
-  if (E.opt or 2)>0 then Y.sabit_kayitlari(f) end
+  if (E.opt or 2)>0 then Y.sabit_kayitlari(f,H,E) end
   Y.kullanim(f)
   f.dokum_agirlikli=(E.opt or 2)>0
   Y.tahsis(f,H)
@@ -3639,7 +4805,7 @@ function Y.katla(f)
         elseif y==0 then yeni='kopya' end
         if x==0 and not y then t.a,t.b=t.b,t.a; yeni='kopya' end
       elseif op=='cikar' then
-        if x and y then yeni=x-y elseif y==0 then yeni='kopya' end
+        if x and y then yeni=x-y elseif y==0 then yeni='kopya' elseif t.a==t.b then yeni=0 end
       elseif op=='carp' then
         if x and y then yeni=x*y
         elseif y==1 then yeni='kopya'
@@ -3647,11 +4813,19 @@ function Y.katla(f)
         elseif x==1 then t.a=t.b; yeni='kopya'
         elseif x==0 then yeni=0 end
       elseif op=='ve' then
-        if x and y then yeni=x&y elseif y==0 then yeni=0 elseif y==-1 then yeni='kopya' end
+        if x and y then yeni=x&y elseif y==0 then yeni=0 elseif y==-1 or t.a==t.b then yeni='kopya'
+        elseif y and y>0 then
+          local bs=Y.bit_siniri(f,t.a,0)
+          if bs==0 then yeni=0
+          elseif bs and bs<=63 then
+            local mask=(bs==63) and math.maxinteger or ((1<<bs)-1)
+            if (y&mask)==mask then yeni='kopya' end
+          end
+        end
       elseif op=='veya' then
-        if x and y then yeni=x|y elseif y==0 then yeni='kopya' elseif y==-1 then yeni=-1 end
+        if x and y then yeni=x|y elseif y==0 or t.a==t.b then yeni='kopya' elseif y==-1 then yeni=-1 end
       elseif op=='xor' then
-        if x and y then yeni=x~y elseif y==0 then yeni='kopya' end
+        if x and y then yeni=x~y elseif y==0 then yeni='kopya' elseif t.a==t.b then yeni=0 end
       elseif op=='sola' then
         if x and y then yeni=x<<(y&63) elseif y==0 then yeni='kopya' end
       elseif op=='saga' then
@@ -3672,18 +4846,71 @@ function Y.katla(f)
           yeni=v
         end
       elseif op=='kiyas' then
-        if x and y and not t.isaretsiz then
-          local r=({['==']=x==y,['!=']=x~=y,['<']=x<y,['<=']=x<=y,
-                    ['>']=x>y,['>=']=x>=y})[t.iliski]
+        if x and y then
+          local r
+          if t.isaretsiz then
+            r=({['==']=x==y,['!=']=x~=y,['<']=math.ult(x,y),['<=']=x==y or math.ult(x,y),
+                ['>']=math.ult(y,x),['>=']=x==y or math.ult(y,x)})[t.iliski]
+          else
+            r=({['==']=x==y,['!=']=x~=y,['<']=x<y,['<=']=x<=y,
+                ['>']=x>y,['>=']=x>=y})[t.iliski]
+          end
           yeni=r and 1 or 0
+        elseif t.a==t.b then
+          yeni=(t.iliski=='==' or t.iliski=='<=' or t.iliski=='>=') and 1 or 0
         end
       elseif op=='sec' then
         local c=t.a and sb(t.a)
-        if c then t.a=(c~=0) and t.b or t.c; yeni='kopya' end
+        if c then t.a=(c~=0) and t.b or t.c; yeni='kopya'
+        elseif t.b==t.c then t.a=t.b; yeni='kopya' end
       end
 
       if yeni==nil and op=='kiyas' and t.iliski=='!=' and y==0 and not x
          and Y.mantiksal_mi(f,t.a,0) then yeni='kopya' end
+
+      if yeni==nil and (op=='topla' or op=='cikar') and t.a and y and not x then
+        local ic=f.d[t.a]
+        local yc=ic and ic~=t and ic.a~=id and (ic.op=='topla' or ic.op=='cikar') and ic.b and sb(ic.b)
+        if yc and not sb(ic.a) then
+          local d1=(ic.op=='topla') and yc or -yc
+          local d2=(op=='topla') and y or -y
+          local top=d1+d2
+          if top==0 then t.a=ic.a; yeni='kopya'
+          else t.op='topla'; t.a=ic.a; t.b=Y.sabit(f,top); degisti=true end
+        end
+      elseif yeni==nil and (op=='ve' or op=='veya' or op=='xor') and t.a and y and not x then
+        local ic=f.d[t.a]
+        local yc=ic and ic~=t and ic.a~=id and ic.op==op and ic.b and sb(ic.b)
+        if yc and not sb(ic.a) and ((f.u and f.u[t.a]==1) or (op=='ve' and (yc&y)==y)) then
+          local m=(op=='ve') and (yc&y) or (op=='veya') and (yc|y) or (yc~y)
+          t.a=ic.a; t.b=Y.sabit(f,m); degisti=true
+        end
+      elseif yeni==nil and op=='saga' and t.isaretsiz and t.a and y and y>0 and y<64 and not x then
+        local ic=f.d[t.a]
+        if ic and ic~=t and ic.a~=id and ic.op=='saga' and ic.isaretsiz and ic.b and sb(ic.b) then
+          local a=sb(ic.b)&63
+          if a+y<64 then t.a=ic.a; t.b=Y.sabit(f,a+y); degisti=true else yeni=0 end
+        elseif ic and ic~=t and ic.a~=id and ic.op=='ve' and ic.b and sb(ic.b) and f.u and f.u[t.a]==1 then
+          local s2=f.d[ic.a]
+          local a=s2 and s2~=t and s2.a~=id and s2.op=='saga' and s2.isaretsiz and s2.b and sb(s2.b)
+          if a then
+            a=a&63
+            local m=sb(ic.b)>>y
+            if a+y>=64 or m==0 then yeni=0
+            else
+
+              local sb_sh=Y.sabit(f,a+y)
+              local sb_m=Y.sabit(f,m)
+              f.n=f.n+1
+              local ysh_id=f.n
+              local ysh={op='saga',a=s2.a,b=sb_sh,isaretsiz=true,id=ysh_id,blok=b,tur='i'}
+              f.d[ysh_id]=ysh
+              for j,z in ipairs(b.k) do if z==id then table.insert(b.k,j,ysh_id); break end end
+              t.op='ve'; t.a=ysh_id; t.b=sb_m; t.isaretsiz=nil; degisti=true
+            end
+          end
+        end
+      end
 
       if yeni==nil and (op=='sola' or op=='carp') and t.a and t.b and y then
         local ic=f.d[t.a]
@@ -3737,14 +4964,50 @@ Y.adres_ham_indeks=os.getenv('YB_HAM_INDEKS')=='1'
 Y.adres_yeniden=os.getenv('YB_ADRES_YENIDEN')~='0'
 Y.adres_ofset_ayir=os.getenv('YB_OFSET_AYIR')~='0'
 YB_AYIR_MAX=tonumber(os.getenv('YB_AYIR_MAX') or ''); YB_AYIR_SAY=0; YB_AYIR_IZ=os.getenv('YB_AYIR_IZ')
-function Y.adres_katla(f)
+function Y.adres_katla(f,H)
   local u=Y.kullanim(f)
+  local x64=H and H.x64
   local function sb(id) local t=f.d[id]; if t and t.op=='sabit' then return t.s end end
+  local function ofset_ok(v) return not x64 or (v>=-2000000000 and v<=2000000000) end
   for _,b in ipairs(f.bloklar) do
     local kopya={}; for x,y in ipairs(b.k) do kopya[x]=y end
     for _,id in ipairs(kopya) do
       local t=f.d[id]
-      if t.op=='yukle' or t.op=='sakla' then
+      if t.op=='ongetir' and t.a then
+        local taban=t.a
+        local ofset=t.ofset or 0
+        local indeks,olcek=t.c,t.olcek or 1
+        local devam,tur=true,0
+        while devam and tur<6 do
+          devam=false; tur=tur+1
+          local tt=f.d[taban]
+          if tt.op~='topla' then break end
+          local sa,sb2=sb(tt.a),sb(tt.b)
+          local c,nxt
+          if sb2 then c,nxt=sb2,tt.a elseif sa then c,nxt=sa,tt.b end
+          if c then
+            local no=ofset+c
+            if x64 and no>=-2000000000 and no<=2000000000 then ofset=no; taban=nxt; devam=true
+            elseif not x64 and no>=0 and no%8==0 and no//8<4096 then ofset=no; taban=nxt; devam=true
+            else break end
+          elseif x64 and not indeks and (u[taban]==1 or Y.adres_cok_kullanim) then
+            local ta,tb=f.d[tt.a],f.d[tt.b]
+            local function olcek_al(n)
+              local k=n.b and sb(n.b)
+              if n.op=='carp' and (k==2 or k==4 or k==8) then return n.a,k end
+              if n.op=='sola' and k and k>=1 and k<=3 then return n.a,1<<k end
+            end
+            local ia,oa=olcek_al(ta); local ib,ob=olcek_al(tb)
+            if ib and (u[tt.b]==1 or Y.adres_cok_kullanim) then indeks,olcek,taban,devam=ib,ob,tt.a,true
+            elseif ia and (u[tt.a]==1 or Y.adres_cok_kullanim) then indeks,olcek,taban,devam=ia,oa,tt.b,true
+            elseif u[taban]==1 then
+              if tb.op=='topla' and ta.op~='topla' then indeks,olcek,taban,devam=tt.a,1,tt.b,true
+              else indeks,olcek,taban,devam=tt.b,1,tt.a,true end
+            end
+          else break end
+        end
+        t.a=taban; t.ofset=ofset; t.c=indeks; t.olcek=olcek
+      elseif t.op=='yukle' or t.op=='sakla' then
         local taban=t.a
         local ofset,indeks,olcek=0,nil,1
         local genislik=t.bit//8
@@ -3767,7 +5030,7 @@ function Y.adres_katla(f)
               local ic=f.d[ic_id]
               local c,x=sb(ic.b),ic.a
               if not c then c,x=sb(ic.a),ic.b end
-              if c and x and f.d[x].op~='sabit' then
+              if c and x and f.d[x].op~='sabit' and ofset_ok(ofset+c) then
                 f.n=f.n+1
                 local yeni={op='topla',a=dis_id,b=x,id=f.n,blok=b,tur='i'}
                 f.d[f.n]=yeni
@@ -3779,15 +5042,27 @@ function Y.adres_katla(f)
           end
           if tt.op=='topla' and (u[taban]==1 or sabitli or (cok and not indeks)) then
             local sa,sb2=sb(tt.a),sb(tt.b)
-            if sb2 then ofset=ofset+sb2; taban=tt.a; devam=true
-            elseif sa then ofset=ofset+sa; taban=tt.b; devam=true
+            if sb2 and ofset_ok(ofset+sb2) then ofset=ofset+sb2; taban=tt.a; devam=true
+            elseif sa and ofset_ok(ofset+sa) then ofset=ofset+sa; taban=tt.b; devam=true
             elseif not indeks and (u[taban]==1 or cok) then
 
               local ta,tb=f.d[tt.a],f.d[tt.b]
-              if tb.op=='carp' and (u[tt.b]==1 or cok) and sb(tb.b)==genislik and genislik>1 then
-                indeks=tb.a; olcek=genislik; taban=tt.a; devam=true
-              elseif ta.op=='carp' and (u[tt.a]==1 or cok) and sb(ta.b)==genislik and genislik>1 then
-                indeks=ta.a; olcek=genislik; taban=tt.b; devam=true
+              local function olcek_al(n)
+                local k=n.b and sb(n.b)
+                if not k then return nil end
+                if x64 then
+                  if n.op=='carp' and (k==2 or k==4 or k==8) then return n.a,k end
+                  if n.op=='sola' and k>=1 and k<=3 then return n.a,1<<k end
+                elseif genislik>1 then
+                  if n.op=='carp' and k==genislik then return n.a,genislik end
+                  if n.op=='sola' and k>=1 and k<=3 and (1<<k)==genislik then return n.a,genislik end
+                end
+              end
+              local ib,ob=olcek_al(tb); local ia,oa=olcek_al(ta)
+              if ib and (u[tt.b]==1 or cok) then
+                indeks=ib; olcek=ob; taban=tt.a; devam=true
+              elseif ia and (u[tt.a]==1 or cok) then
+                indeks=ia; olcek=oa; taban=tt.b; devam=true
               elseif genislik==1 or Y.adres_ham_indeks then
 
                 indeks=tt.b; olcek=1; taban=tt.a; devam=true
@@ -3796,7 +5071,8 @@ function Y.adres_katla(f)
           end
           ::sonraki_tur::
         end
-        if indeks and ofset~=0 and Y.adres_ofset_ayir and (not YB_AYIR_MAX or YB_AYIR_SAY<YB_AYIR_MAX) then
+        local ayir_ok=Y.adres_ofset_ayir and not (x64 and ofset>=-2000000000 and ofset<=2000000000)
+        if indeks and ofset~=0 and ayir_ok and (not YB_AYIR_MAX or YB_AYIR_SAY<YB_AYIR_MAX) then
           YB_AYIR_SAY=(YB_AYIR_SAY or 0)+1; if YB_AYIR_IZ and YB_AYIR_SAY==YB_AYIR_MAX then io.stderr:write('AYIR '..f.ad..'\n') end
 
           local sid=Y.sabit(f,ofset)
@@ -3824,6 +5100,10 @@ function Y.genislet_ele(f)
       end
       if t.op=='genislet' then
         local a=f.d[t.a]
+        if a.op=='ve' and t.bit<64 and a.b and f.d[a.b] and f.d[a.b].op=='sabit' then
+          local maske=(1<<t.bit)-1
+          if (f.d[a.b].s&maske)==maske then t.a=a.a; a=f.d[t.a]; degisti=true end
+        end
         if a.op=='genislet' and a.bit==t.bit and a.isaretli==t.isaretli then
           t.op='kopya'; degisti=true
         elseif a.op=='yukle' and a.bit==t.bit and (a.isaretli==t.isaretli) then
@@ -3836,6 +5116,11 @@ function Y.genislet_ele(f)
           local m=(1<<t.bit)-1; local v=a.s&m
           if t.isaretli and v>=(1<<(t.bit-1)) then v=v-(1<<t.bit) end
           if v==a.s then t.op='kopya'; degisti=true end
+        else
+          local bs=Y.bit_siniri(f,t.a,0)
+          if bs and ((not t.isaretli and bs<=t.bit) or (t.isaretli and bs<t.bit)) then
+            t.op='kopya'; degisti=true
+          end
         end
       end
     end
@@ -3905,20 +5190,85 @@ function Y.sihir_isaretsiz(d)
   return q2+1,p-64,ekle
 end
 
-function Y.bit_siniri(f,id,derin)
+function Y.bit_siniri(f,id,derin,ziyaret,butce)
   local t=f.d[id]
   if not t or derin>10 then return nil end
-  local function bs(x) return Y.bit_siniri(f,x,derin+1) end
-  local function sabit(x) local c=f.d[x]; if c and c.op=='sabit' then return c.s end end
+  ziyaret=ziyaret or {}
+  if ziyaret[id] then return nil end
+  butce=butce or {n=0}
+  butce.n=butce.n+1
+  if butce.n>64 then return nil end
+  local function bs(x) return Y.bit_siniri(f,x,derin+1,ziyaret,butce) end
+  local function sabit(x) local c=x and f.d[x]; if c and c.op=='sabit' then return c.s end end
+  local function bit_sayisi(v)
+    if v<0 then return nil end
+    local n=0; while v>0 do n=n+1; v=v>>1 end; return n
+  end
   local op=t.op
   if op=='sabit' then
-    if t.s<0 then return nil end
-    local n,v=0,t.s; while v>0 do n=n+1; v=v>>1 end; return n
+    return bit_sayisi(t.s)
   elseif op=='yukle' then
     if t.bit<64 and not t.isaretli then return t.bit end
   elseif op=='kiyas' or op=='fkiyas' then return 1
   elseif op=='ilk_bit' or op=='son_bit' or op=='bit_say' then return 7
   elseif op=='kopya' then return bs(t.a)
+  elseif op=='phi' and derin<=4 and t.girdi and #t.girdi>0 and #t.girdi<=6 then
+    ziyaret[id]=true
+    local en,iv_var,ok=0,false,true
+    for _,g in ipairs(t.girdi) do
+      local on,val=g[1],g[2]
+      if val~=id then
+        local vt=val and f.d[val]
+        local adim
+        if vt and vt.op=='topla' then
+          if vt.a==id then adim=sabit(vt.b) elseif vt.b==id then adim=sabit(vt.a) end
+        end
+        if adim and adim>0 and adim<(1<<60) then
+          iv_var=true
+          local function kiyas_ust(blok,hedef_b,deg)
+            local ps=blok and blok.son and f.d[blok.son]
+            local k=ps and ps.op=='kosul' and f.d[ps.a]
+            if not (k and k.op=='kiyas' and ps.dogru~=ps.yanlis) then return nil end
+            local il,c=k.iliski,nil
+            if k.a==deg then c=sabit(k.b)
+            elseif k.b==deg then
+              c=sabit(k.a)
+              il=({['<']='>',['<=']='>=',['>']='<',['>=']='<=',['==']='==',['!=']='!='})[il]
+            end
+            if not c then return nil end
+            if ps.dogru==hedef_b then
+              if il=='<' then return c-1 elseif il=='<=' or il=='==' then return c end
+            elseif ps.yanlis==hedef_b then
+              if il=='>=' then return c-1 elseif il=='>' then return c end
+            end
+          end
+
+          local ust=kiyas_ust(on,t.blok,val)
+
+          if not ust and f.idom and t.blok and t.blok.son then
+            local hs=f.d[t.blok.son]
+            if hs and hs.op=='kosul' and hs.dogru~=hs.yanlis then
+              for _,G in ipairs({hs.dogru,hs.yanlis}) do
+                if Y.baskin_mi(f,G,on) then
+                  local u0=kiyas_ust(t.blok,G,id)
+                  if u0 and u0>=0 and u0<(1<<60) then ust=u0+adim; break end
+                end
+              end
+            end
+          end
+          if ust and ust>=0 and ust<(1<<60) then
+            local b=bit_sayisi(ust)
+            if b>en then en=b end
+          else ok=false; break end
+        else
+          local b=bs(val)
+          if not b then ok=false; break end
+          if b>en then en=b end
+        end
+      end
+    end
+    ziyaret[id]=nil
+    if ok and (not iv_var or en<=60) then return en end
   elseif op=='ve' then
     local x,y=bs(t.a),bs(t.b)
     if x and y then return math.min(x,y) end
@@ -3986,7 +5336,12 @@ function Y.bolme_indir(f)
           elseif isaretsiz and us then
             q=(us==0) and x or ekle({op='saga',a=x,b=Y.sabit(f,us),isaretsiz=true})
           elseif not t.isaretsiz and us then
-            if us==0 then q=x else
+            if us==0 then q=x
+            elseif us==1 then
+              local m=ekle({op='saga',a=x,b=Y.sabit(f,63),isaretsiz=true})
+              local a2=ekle({op='topla',a=x,b=m})
+              q=ekle({op='saga',a=a2,b=Y.sabit(f,1),isaretsiz=false})
+            else
               local s=ekle({op='saga',a=x,b=Y.sabit(f,63),isaretsiz=false})
               local m=ekle({op='saga',a=s,b=Y.sabit(f,64-us),isaretsiz=true})
               local a2=ekle({op='topla',a=x,b=m})
@@ -4066,13 +5421,17 @@ local function kopyala(hedef,kaynak,arg)
     local n=bh[b]
     for _,id in ipairs(b.k) do
       local t=kaynak.d[id]
-      local y={}
-      for k,v in pairs(t) do y[k]=v end
-      y.id=nil; y.blok=n; y.konum=nil
-      hedef.n=hedef.n+1
-      y.id=hedef.n; hedef.d[hedef.n]=y
-      dh[id]=hedef.n
-      n.k[#n.k+1]=hedef.n
+      if t.op=='sabit' then
+        dh[id]=Y.sabit(hedef,t.s)
+      else
+        local y={}
+        for k,v in pairs(t) do y[k]=v end
+        y.id=nil; y.blok=n; y.konum=nil
+        hedef.n=hedef.n+1
+        y.id=hedef.n; hedef.d[hedef.n]=y
+        dh[id]=hedef.n
+        n.k[#n.k+1]=hedef.n
+      end
     end
   end
 
@@ -4139,7 +5498,8 @@ function Y.inline(f,ir_tablo,siniri)
       local t=f.d[id]
       local dongude=f.blok_derinlik and (f.blok_derinlik[b] or 0)>0
       if t.op=='cagri' and t.ad and ir_tablo[t.ad] and ir_tablo[t.ad]~=f
-         and (ir_tablo[t.ad].inline_uygun or ir_tablo[t.ad].inline_sicak or ir_tablo[t.ad].inline_az or ir_tablo[t.ad].inline_yaprak or (dongude and ir_tablo[t.ad].inline_dongu)) then
+         and (ir_tablo[t.ad].inline_uygun or ir_tablo[t.ad].inline_sicak
+              or ir_tablo[t.ad].inline_az or ir_tablo[t.ad].inline_yaprak or (dongude and ir_tablo[t.ad].inline_dongu)) then
         local c=ir_tablo[t.ad]
 
         local sonra=Y.blok(f); sonra.muhurlu=true
@@ -4279,28 +5639,34 @@ function Y.on_blok(f,d)
 end
 
 Y.licm_ucuz_sinir=tonumber(os.getenv('YB_LICM_UCUZ') or '12')
-Y.licm_ucuz={topla=1,cikar=1,ve=1,veya=1,xor=1,sola=1,saga=1,genislet=1,yuva_adres=1,genel_adres=1,tersle=1,bitnot=1}
+Y.licm_ucuz={topla=1,cikar=1,ve=1,veya=1,xor=1,sola=1,saga=1,genislet=1,yuva_adres=1,tersle=1,bitnot=1}
 function Y.licm(f)
   local degisti=false
+  Y.kok_analiz(f)
   local dongular=Y.dongular(f)
   for _,d in ipairs(dongular) do
     local on=Y.on_blok(f,d)
 
     local yuk_ok=true
     local saklar={}
-    local cagri_var=false
+    local cagri_var,bellek_bozan=false,false
     for _,b in ipairs(d.sira) do
       for _,id in ipairs(b.k) do
         local o=f.d[id].op
         if o=='sakla' then yuk_ok=false; saklar[#saklar+1]=f.d[id]
-        elseif o=='cagri' or o=='ic' or o=='atomik'
-           or o=='bkopya' or o=='bsifir' then yuk_ok=false; cagri_var=true end
+        elseif o=='cagri' or o=='ic' then yuk_ok=false; cagri_var=true
+        elseif o=='atomik' or o=='bkopya' or o=='bsifir' then yuk_ok=false; bellek_bozan=true end
       end
     end
 
-    local function yuk_tasinir(t)
+    local function yuk_tasinir(t,b)
+      local k=Y.erisim_koku(f,t)
+      if k and k.readonly and (b==d.bas or not t.c) then return true end
       if yuk_ok then return true end
-      if cagri_var or not t.bolge then return false end
+      if bellek_bozan or b~=d.bas then return false end
+      if cagri_var then
+        if not (k and k.tur=='yuva' and not (f.kacan_yuva and f.kacan_yuva[k.ofset])) then return false end
+      end
       for _,st in ipairs(saklar) do if not Y.ayrik(f,t,st) then return false end end
       return true
     end
@@ -4321,9 +5687,9 @@ function Y.licm(f)
           while i<=#b.k do
             local id=b.k[i]
             local t=f.d[id]
-            local tasinabilir=(Y.saf[t.op] or (t.op=='yukle' and yuk_tasinir(t)))
+            local tasinabilir=(Y.saf[t.op] or (t.op=='yukle' and yuk_tasinir(t,b)))
                               and t.op~='phi' and t.op~='param'
-                              and not (ucuz_yok and Y.licm_ucuz[t.op] and not t.licm_zorla)
+                              and not (ucuz_yok and (Y.licm_ucuz[t.op] or (cagri_var and t.op=='genel_adres')) and not t.licm_zorla)
             if tasinabilir then
               local function disarida(x) return x==nil or not tanim_ici[x] end
               if disarida(t.a) and disarida(t.b) and disarida(t.c) then
@@ -4358,16 +5724,41 @@ function X.yeni(f,E,H)
   local bytes,hex,u32=E.bytes,E.hex,E.u32
   local function b1(v) bytes(string.char(v&0xff)) end
   local function i32(v) bytes(string.pack('<i4',v)) end
+  local kazi_kume={[H.kazi[1]]=true,[H.kazi[2]]=true,[H.kazi[3]]=true}
+  M.kazi_ofset={}; M.kazi_konum=-1
+  local function kazi_kontrol()
+    if M.kazi_konum~=E.kod_boy() or Y.son_isaret_konum==E.kod_boy() then M.kazi_ofset={} end
+  end
+  local function kazi_boz(r) if r and kazi_kume[r] then M.kazi_ofset[r]=nil end end
 
   function M.rr(w,opcode,reg,rm)
+    kazi_kontrol()
+    local sadece_bayrak=(opcode==0x39 or opcode==0x3b or opcode==0x85 or opcode==0x0fa3
+                         or ((opcode==0x83 or opcode==0x81) and reg==7)
+                         or (opcode==0xf7 and reg==0))
+    if not sadece_bayrak then
+      if opcode==0x89 or opcode==0x01 or opcode==0x29 or opcode==0x21 or opcode==0x09 or opcode==0x31
+         or opcode==0x83 or opcode==0x81 or opcode==0xc1 or opcode==0xd3 or opcode==0xf7 or opcode==0xd1
+         or opcode==0x0fab or opcode==0x0fb3 or opcode==0x0fbb then
+        kazi_boz(rm)
+      else
+        kazi_boz(reg); kazi_boz(rm)
+      end
+    end
     local rex=(w and 0x48 or 0x40)|(((reg>>3)&1)<<2)|((rm>>3)&1)
     if rex~=0x40 then b1(rex) end
     if opcode>0xff then b1(opcode>>8) end
     b1(opcode)
     b1(0xc0|((reg&7)<<3)|(rm&7))
+    M.kazi_konum=E.kod_boy()
   end
 
-  function M.mr(w,opcode,reg,taban,indeks,olcek,yer,zorla_rex)
+  function M.mr(w,opcode,reg,taban,indeks,olcek,yer,zorla_rex,bias)
+    kazi_kontrol()
+    local yazmaz=(opcode==0x89 or opcode==0x88 or opcode==0xc7 or opcode==0xc6
+                  or opcode==0x39 or opcode==0x3b or opcode==0x85 or opcode==0x83
+                  or opcode==0x81 or opcode==0x80 or opcode==0xf7 or opcode==0x0f18)
+    if not yazmaz then kazi_boz(reg) end
     local x=indeks or 0
     if taban=='rip' then
 
@@ -4376,8 +5767,9 @@ function X.yeni(f,E,H)
       if opcode>0xff then b1(opcode>>8) end
       b1(opcode)
       b1((0<<6)|((reg&7)<<3)|5)
-      E.global_relocations[#E.global_relocations+1]={E.kod_boy(),yer.g,extra=yer.ofset}
+      E.global_relocations[#E.global_relocations+1]={E.kod_boy(),yer.g,extra=yer.ofset,bias=bias}
       i32(0)
+      M.kazi_konum=E.kod_boy()
       return
     end
     if taban==nil then
@@ -4390,6 +5782,7 @@ function X.yeni(f,E,H)
       local o=({[1]=0,[2]=1,[4]=2,[8]=3})[olcek or 1]
       b1((o<<6)|((x&7)<<3)|5)
       i32(yer or 0)
+      M.kazi_konum=E.kod_boy()
       return
     end
     local rex=(w and 0x48 or 0x40)|(((reg>>3)&1)<<2)|(((x>>3)&1)<<1)|((taban>>3)&1)
@@ -4409,11 +5802,29 @@ function X.yeni(f,E,H)
       b1((mod<<6)|((reg&7)<<3)|(taban&7))
     end
     if mod==1 then b1(yer) elseif mod==2 then i32(yer) end
+    M.kazi_konum=E.kod_boy()
   end
 
-  function M.tasi(d,s) if d~=s then M.rr(true,0x89,s,d) end end
+  function M.bayrak_hazir(r,iliski,isaretsiz)
+    local bk=M.bayrak
+    if not bk or bk.r~=r or bk.konum~=E.kod_boy() or Y.son_isaret_konum==E.kod_boy() then return false end
+    if bk.tur=='mantik' then return iliski=='==' or iliski=='!=' or not isaretsiz end
+    return iliski=='==' or iliski=='!='
+  end
+  function M.tasi(d,s)
+    if d~=s then
+      local bk=M.bayrak and M.bayrak.konum==E.kod_boy() and Y.son_isaret_konum~=E.kod_boy() and M.bayrak
+      M.rr(true,0x89,s,d)
+      if bk then
+        if bk.r==s then M.bayrak={r=d,tur=bk.tur,konum=E.kod_boy()}
+        elseif bk.r~=d then M.bayrak={r=bk.r,tur=bk.tur,konum=E.kod_boy()}
+        else M.bayrak=nil end
+      end
+    end
+  end
 
   function M.anlik(v,r)
+    kazi_kontrol(); kazi_boz(r)
     if v==0 and not M.bayrak_koru then M.rr(false,0x31,r,r)
     elseif v>=0 and v<=0xffffffff then
       local rex=0x40|((r>>3)&1); if rex~=0x40 then b1(rex) end
@@ -4423,6 +5834,7 @@ function X.yeni(f,E,H)
     else
       b1(r>=8 and 0x49 or 0x48); b1(0xb8|(r&7)); bytes(string.pack('<i8',v))
     end
+    M.kazi_konum=E.kod_boy()
   end
 
   function M.sabit_mi(id)
@@ -4433,13 +5845,71 @@ function X.yeni(f,E,H)
   local TB=f.rsp_cerceve and 4 or 5
   M.rsp_ek=0
   function M.yuva_ofset(o) return f.yuva_taban+o+(f.rsp_cerceve and M.rsp_ek or 0) end
-  function M.yuva_yukle(r,ofset)
+  function M.son_deger(ofset)
     local y=M.son_yuk
-    if y and y.r==r and y.ofset==ofset and y.konum==E.kod_boy() and Y.son_isaret_konum~=E.kod_boy() then return end
-    M.mr(true,0x8b,r,TB,nil,1,ofset)
-    M.son_yuk={r=r,ofset=ofset,konum=E.kod_boy()}
+    if y and y.ofset==ofset and y.konum==E.kod_boy() and Y.son_isaret_konum~=E.kod_boy() then return y.r end
+    kazi_kontrol()
+    if M.rsp_ek==0 then
+      for _,k in ipairs(H.kazi) do
+        if M.kazi_ofset[k]==ofset then return k end
+      end
+    end
   end
-  function M.yuva_sakla(r,ofset) M.mr(true,0x89,r,TB,nil,1,ofset) end
+  function M.yuva_yukle(r,ofset)
+    local sr=M.son_deger(ofset)
+    if sr then
+      if sr==r then return end
+      M.tasi(r,sr); M.son_yuk={r=r,ofset=ofset,konum=E.kod_boy()}
+      if kazi_kume[r] and M.rsp_ek==0 then M.kazi_ofset[r]=ofset; M.kazi_konum=E.kod_boy() end
+      return
+    end
+    local bk=M.bayrak and M.bayrak.konum==E.kod_boy() and Y.son_isaret_konum~=E.kod_boy() and M.bayrak
+    M.mr(true,0x8b,r,TB,nil,1,ofset)
+    if bk and bk.r~=r then M.bayrak={r=bk.r,tur=bk.tur,konum=E.kod_boy()} else M.bayrak=nil end
+    M.son_yuk={r=r,ofset=ofset,konum=E.kod_boy()}
+    if kazi_kume[r] and M.rsp_ek==0 then M.kazi_ofset[r]=ofset; M.kazi_konum=E.kod_boy() end
+  end
+  function M.yuva_sakla(r,ofset)
+    local bk=M.bayrak and M.bayrak.konum==E.kod_boy() and Y.son_isaret_konum~=E.kod_boy() and M.bayrak
+    kazi_kontrol()
+    for _,k in ipairs(H.kazi) do if M.kazi_ofset[k]==ofset then M.kazi_ofset[k]=nil end end
+    if M.kayitli_yuva then M.kayitli_yuva[ofset]=nil end
+    M.mr(true,0x89,r,TB,nil,1,ofset)
+    if bk then M.bayrak={r=bk.r,tur=bk.tur,konum=E.kod_boy()} end
+    M.son_yuk={r=r,ofset=ofset,konum=E.kod_boy()}
+    if kazi_kume[r] and M.rsp_ek==0 then M.kazi_ofset[r]=ofset; M.kazi_konum=E.kod_boy() end
+  end
+  function M.dokum_mu(id)
+    if id and not f.kayit[id] then return f.dokum[id] end
+  end
+  function M.oku_hedef(id,d)
+    local r=f.kayit[id]
+    if r then M.tasi(d,r); return end
+    local s=M.sabit_mi(id)
+    if s then M.anlik(s,d); return end
+    local dk=f.dokum[id]
+    if dk then M.yuva_yukle(d,M.yuva_ofset(dk)); return end
+    if f.d[id] and f.d[id].remat then M.remat_uret(f.d[id],d); return end
+    M.anlik(0,d)
+  end
+
+  function M.remat_uret(t,d)
+    if t.op=='yuva_adres' then
+      M.mr(true,0x8d,d,TB,nil,1,M.yuva_ofset(t.ofset))
+    elseif t.op=='topla' then
+      M.mr(true,0x8d,d,t.remat_reg,nil,1,t.remat_imm)
+    elseif t.op=='sola' then
+      M.mr(true,0x8d,d,nil,t.remat_reg,1<<t.remat_imm,0)
+    elseif t.op=='carp' then
+      local r,sv=t.remat_reg,t.remat_imm
+      local tabanli={[2]=1,[3]=2,[5]=4,[9]=8}
+      if tabanli[sv] then M.mr(true,0x8d,d,r,r,tabanli[sv],0)
+      else M.mr(true,0x8d,d,nil,r,sv,0) end
+    else
+      b1(0x48|(((d>>3)&1)<<2)); b1(0x8d); b1((0<<6)|((d&7)<<3)|5)
+      E.global_relocations[#E.global_relocations+1]={E.kod_boy(),t.g}; u32(0)
+    end
+  end
 
   function M.oku(id,kazi_no)
     local r=f.kayit[id]
@@ -4449,28 +5919,31 @@ function X.yeni(f,E,H)
     if s then M.anlik(s,k); return k end
     local d=f.dokum[id]
     if d then M.yuva_yukle(k,M.yuva_ofset(d)); return k end
+    if f.d[id] and f.d[id].remat then M.remat_uret(f.d[id],k); return k end
     M.anlik(0,k); return k
   end
 
   function M.hedef(id) return f.kayit[id] or H.kazi[1] end
   function M.hedef_bitir(id,r)
-    local d=f.dokum[id]
+    local d=f.dokum[id] or (f.tanimda_sakla and f.tanimda_sakla[id])
     if d then M.yuva_sakla(r,M.yuva_ofset(d)) end
   end
 
   function M.paralel(cift)
     local kalan={}
     for _,c in ipairs(cift) do
-      if c[2]~=c[1] or c[3] or c[4] then kalan[#kalan+1]=c end
+      if c[2]~=c[1] or c[3] or c[4] or c[5] then kalan[#kalan+1]=c end
     end
+    local function kaynak_r(o) return o[2] or (o[5] and o[5].remat_reg) end
     local ilerledi=true
     while #kalan>0 and ilerledi do
       ilerledi=false
       for i,c in ipairs(kalan) do
         local engel=false
-        for j,o in ipairs(kalan) do if i~=j and o[2]==c[1] then engel=true end end
+        for j,o in ipairs(kalan) do if i~=j and kaynak_r(o)==c[1] then engel=true end end
         if not engel then
           if c[3]~=nil then M.anlik(c[3],c[1])
+          elseif c[5] then M.remat_uret(c[5],c[1])
           elseif c[4] then M.yuva_yukle(c[1],c[4])
           else M.tasi(c[1],c[2]) end
           table.remove(kalan,i); ilerledi=true; break
@@ -4478,16 +5951,25 @@ function X.yeni(f,E,H)
       end
       if not ilerledi and #kalan>0 then
 
-        local c=kalan[1]; local k=H.kazi[1]
-        M.tasi(k,c[2])
-        for _,o in ipairs(kalan) do if o[2]==c[2] then o[2]=k end end
+        local c=kalan[1]
+        for _,o in ipairs(kalan) do if kaynak_r(o) then c=o; break end end
+        local s=kaynak_r(c)
+        local k=H.kazi[1]
+        M.tasi(k,s)
+        for _,o in ipairs(kalan) do
+          if o[2]==s then o[2]=k
+          elseif o[5] and o[5].remat_reg==s then
+            local nt={}; for kk,vv in pairs(o[5]) do nt[kk]=vv end
+            nt.remat_reg=k; o[5]=nt
+          end
+        end
         ilerledi=true
       end
     end
   end
 
   function M.phi_tasi(b,s)
-    local cift={}
+    local cift,ts_yaz={},{}
     for _,id in ipairs(s.k) do
       local t=f.d[id]
       if t.op~='phi' then break end
@@ -4499,13 +5981,29 @@ function X.yeni(f,E,H)
         if hd then
           if sv then cift[#cift+1]={hd,nil,sv}
           elseif f.kayit[kaynak] then cift[#cift+1]={hd,f.kayit[kaynak]}
+          elseif f.d[kaynak].remat then cift[#cift+1]={hd,nil,nil,nil,f.d[kaynak]}
           else cift[#cift+1]={hd,nil,nil,M.yuva_ofset(f.dokum[kaynak])} end
+          if kaynak~=id and f.tanimda_sakla and f.tanimda_sakla[id] then
+            ts_yaz[#ts_yaz+1]={hd,f.tanimda_sakla[id]}
+          end
         elseif f.dokum[id] then
-          M.yuva_sakla(M.oku(kaynak,1),M.yuva_ofset(f.dokum[id]))
+          if not f.kayit[kaynak] and f.dokum[kaynak]==f.dokum[id] then
+
+          elseif sv and sv>=-2147483648 and sv<=2147483647 then
+            local oa=M.yuva_ofset(f.dokum[id])
+            kazi_kontrol()
+            for _,k in ipairs(H.kazi) do if M.kazi_ofset[k]==oa then M.kazi_ofset[k]=nil end end
+            if M.kayitli_yuva then M.kayitli_yuva[oa]=nil end
+            M.mr(true,0xc7,0,TB,nil,1,oa); i32(sv)
+            M.kazi_konum=E.kod_boy()
+          else
+            M.yuva_sakla(M.oku(kaynak,1),M.yuva_ofset(f.dokum[id]))
+          end
         end
       end
     end
     M.paralel(cift)
+    for _,x in ipairs(ts_yaz) do M.yuva_sakla(x[1],M.yuva_ofset(x[2])) end
   end
 
   local degismeli={topla=true,ve=true,veya=true,xor=true,carp=true}
@@ -4516,6 +6014,15 @@ function X.yeni(f,E,H)
     else
       M.rr(true,0x81,digit,r); i32(v)
     end
+    M.kazi_konum=E.kod_boy()
+  end
+  function M.grup_imm_mem(w,digit,taban,indeks,olcek,yer,v)
+    if v>=-128 and v<=127 then
+      M.mr(w,0x83,digit,taban,indeks,olcek,yer,nil,1); b1(v)
+    else
+      M.mr(w,0x81,digit,taban,indeks,olcek,yer,nil,4); i32(v)
+    end
+    M.kazi_konum=E.kod_boy()
   end
 
   X.ikili_rm={topla=0x03,cikar=0x2b,ve=0x23,veya=0x0b,xor=0x33}
@@ -4527,90 +6034,155 @@ function X.yeni(f,E,H)
   end
 
   function M.vex3_rr(pp,opcode,reg,vvvv,rm)
+    kazi_kontrol(); kazi_boz(reg); kazi_boz(vvvv)
     b1(0xc4)
     b1(((1-((reg>>3)&1))<<7)|(1<<6)|((1-((rm>>3)&1))<<5)|0x02)
     b1((1<<7)|(((~vvvv)&15)<<3)|pp)
     b1(opcode); b1(0xc0|((reg&7)<<3)|(rm&7))
+    M.kazi_konum=E.kod_boy()
+  end
+  local bayrak_tur={ve='mantik',veya='mantik',xor='mantik',topla='arit',cikar='arit'}
+  local function bayrak_kaydet(r,tur)
+    if tur then M.bayrak={r=r,tur=tur,konum=E.kod_boy()} end
   end
   function M.ikili_uret(t,d)
     local op=t.op
     if t.blsr then
 
       local ra=M.oku(t.blsr,1)
-      M.vex3_rr(0,0xf3,1,d,ra); return
+      M.vex3_rr(0,0xf3,1,d,ra); bayrak_kaydet(d,'zf'); return
+    end
+    if t.andn then
+
+      local ra=M.oku(t.andn[1],1); local rb=M.oku(t.andn[2],2)
+      M.vex3_rr(0,0xf2,d,ra,rb); bayrak_kaydet(d,'mantik'); return
+    end
+    if t.bitop then
+
+      local opc,xid,kid=t.bitop[1],t.bitop[2],t.bitop[3]
+      local rk
+      if f.kayit[kid]==d then
+        rk=H.kazi[2]; M.tasi(rk,d)
+      else
+        rk=M.oku(kid,2)
+      end
+      M.oku_hedef(xid,d)
+      M.rr(true,opc,rk,d); return
     end
     local yuk=M.katlanmis_yuk(t)
-    if yuk and X.ikili_rm[op] then
-      local ra=M.oku(t.a,1)
+    if yuk and (X.ikili_rm[op] or op=='carp') then
+      local opc=(op=='carp') and 0x0faf or X.ikili_rm[op]
       local rn,ri,olcek,yer=M.adres_kur(yuk,3,2)
       if d~=rn and d~=ri then
-        M.tasi(d,ra)
-        M.mr(true,X.ikili_rm[op],d,rn,ri,olcek,yer)
+        M.oku_hedef(t.a,d)
+        M.mr(true,opc,d,rn,ri,olcek,yer)
       else
 
         local k=H.kazi[2]
         if k==rn or k==ri then k=H.kazi[3] end
         M.mr(true,0x8b,k,rn,ri,olcek,yer)
-        M.tasi(d,ra)
-        M.rr(true,X.ikili[op],k,d)
+        M.oku_hedef(t.a,d)
+        if op=='carp' then M.rr(true,0x0faf,d,k)
+        else M.rr(true,X.ikili[op],k,d) end
       end
-      return
+      bayrak_kaydet(d,bayrak_tur[op]); return
     end
     local sv=M.sabit_mi(t.b)
+    local oa,ob=M.dokum_mu(t.a),M.dokum_mu(t.b)
+    if op=='ve' and sv then
+      if sv==0xffffffff then
+        if oa then M.mr(false,0x8b,d,TB,nil,1,M.yuva_ofset(oa))
+        else M.rr(false,0x89,M.oku(t.a,1),d) end
+        return
+      elseif sv==0xff then
+        if oa then M.mr(false,0x0fb6,d,TB,nil,1,M.yuva_ofset(oa))
+        else
+          local ra=M.oku(t.a,1)
+          if ra<4 then M.rr(false,0x0fb6,d,ra) else M.rr(true,0x0fb6,d,ra) end
+        end
+        return
+      elseif sv==0xffff then
+        if oa then M.mr(false,0x0fb7,d,TB,nil,1,M.yuva_ofset(oa))
+        else M.rr(false,0x0fb7,d,M.oku(t.a,1)) end
+        return
+      end
+    end
 
     if op=='topla' and not yuk then
       if sv and sv>=-2147483648 and sv<=2147483647 and sv~=0 then
-        M.mr(true,0x8d,d,M.oku(t.a,1),nil,1,sv); return
-      elseif not sv then
-        local ra=M.oku(t.a,1); local rb=M.oku(t.b,2)
+        if f.kayit[t.a]==d then M.grup_imm(0,d,sv); bayrak_kaydet(d,'arit'); return
+        elseif oa then M.yuva_yukle(d,M.yuva_ofset(oa)); M.grup_imm(0,d,sv); bayrak_kaydet(d,'arit'); return
+        else M.mr(true,0x8d,d,M.oku(t.a,1),nil,1,sv); return end
+      elseif not sv and f.kayit[t.a] and f.kayit[t.b] then
+        local ra,rb=f.kayit[t.a],f.kayit[t.b]
         if d~=ra and d~=rb then M.mr(true,0x8d,d,ra,rb,1,0); return end
       end
     end
 
-    if op=='carp' and sv then
+    if op=='carp' and sv and not oa then
       local tabanli={[2]=1,[3]=2,[5]=4,[9]=8}
       local tabansiz={[4]=4,[8]=8}
-      if tabanli[sv] then
+      if sv==2 and f.kayit[t.a]==d then
+        M.rr(true,0x01,d,d); bayrak_kaydet(d,'arit'); return
+      elseif tabanli[sv] then
         local ra=M.oku(t.a,1)
         M.mr(true,0x8d,d,ra,ra,tabanli[sv],0); return
-      elseif tabansiz[sv] then
-        local ra=M.oku(t.a,1)
+      elseif tabansiz[sv] and f.kayit[t.a] and d~=f.kayit[t.a] then
+        local ra=f.kayit[t.a]
         M.mr(true,0x8d,d,nil,ra,tabansiz[sv],0); return
       end
     end
-    if op=='sola' and sv and sv>=1 and sv<=3 then
-      local ra=M.oku(t.a,1)
-      if d~=ra then M.mr(true,0x8d,d,nil,ra,1<<sv,0); return end
+    if op=='sola' and sv and sv>=1 and sv<=3 and f.kayit[t.a] and d~=f.kayit[t.a] then
+      M.mr(true,0x8d,d,nil,f.kayit[t.a],1<<sv,0); return
     end
     if op=='sola' or op=='saga' then
       local digit=(op=='sola') and 4 or (t.isaretsiz and 5 or 7)
       if sv then
-        M.tasi(d,M.oku(t.a,1)); M.rr(true,0xc1,digit,d); b1(sv&63)
+        M.oku_hedef(t.a,d); M.rr(true,0xc1,digit,d); b1(sv&63); M.kazi_konum=E.kod_boy()
       elseif H.bmi2 then
 
         local ra=M.oku(t.a,1); local rb=M.oku(t.b,2)
         M.vex3_rr(op=='sola' and 1 or (t.isaretsiz and 3 or 2),0xf7,d,rb,ra)
       else
         local rb=M.oku(t.b,2); M.tasi(1,rb)
-        M.tasi(d,M.oku(t.a,1)); M.rr(true,0xd3,digit,d)
+        M.oku_hedef(t.a,d); M.rr(true,0xd3,digit,d)
       end
       return
     end
     if op=='carp' then
       if sv and sv>0 and sv<=4611686018427387904 and (sv&(sv-1))==0 then
         local k=0; while (1<<k)~=sv do k=k+1 end
-        M.tasi(d,M.oku(t.a,1)); M.rr(true,0xc1,4,d); b1(k); return
+        M.oku_hedef(t.a,d); M.rr(true,0xc1,4,d); b1(k); M.kazi_konum=E.kod_boy(); return
+      end
+      if sv and sv>=-128 and sv<=127 then
+        if oa then M.mr(true,0x6b,d,TB,nil,1,M.yuva_ofset(oa)); b1(sv); M.kazi_konum=E.kod_boy(); return end
+        M.rr(true,0x6b,d,M.oku(t.a,1)); b1(sv); M.kazi_konum=E.kod_boy(); return
       end
       if sv and sv>=-2147483648 and sv<=2147483647 then
-        M.rr(true,0x69,d,M.oku(t.a,1)); i32(sv); return
+        if oa then M.mr(true,0x69,d,TB,nil,1,M.yuva_ofset(oa)); i32(sv); M.kazi_konum=E.kod_boy(); return end
+        M.rr(true,0x69,d,M.oku(t.a,1)); i32(sv); M.kazi_konum=E.kod_boy(); return
       end
+      if ob then M.oku_hedef(t.a,d); M.mr(true,0x0faf,d,TB,nil,1,M.yuva_ofset(ob)); return end
+      if oa then M.oku_hedef(t.b,d); M.mr(true,0x0faf,d,TB,nil,1,M.yuva_ofset(oa)); return end
       local ra=M.oku(t.a,1); local rb=M.oku(t.b,2)
       if d==rb then M.rr(true,0x0faf,d,ra)
       else M.tasi(d,ra); M.rr(true,0x0faf,d,rb) end
       return
     end
     if sv and sv>=-2147483648 and sv<=2147483647 and X.ikili_imm[op] then
-      M.tasi(d,M.oku(t.a,1)); M.grup_imm(X.ikili_imm[op],d,sv); return
+      M.oku_hedef(t.a,d); M.grup_imm(X.ikili_imm[op],d,sv); bayrak_kaydet(d,bayrak_tur[op]); return
+    end
+    if ob and X.ikili_rm[op] then
+      M.oku_hedef(t.a,d); M.mr(true,X.ikili_rm[op],d,TB,nil,1,M.yuva_ofset(ob)); bayrak_kaydet(d,bayrak_tur[op]); return
+    end
+    if oa and degismeli[op] and X.ikili_rm[op] then
+      M.oku_hedef(t.b,d); M.mr(true,X.ikili_rm[op],d,TB,nil,1,M.yuva_ofset(oa)); bayrak_kaydet(d,bayrak_tur[op]); return
+    end
+    if oa and not degismeli[op] and f.kayit[t.b] and d~=f.kayit[t.b] then
+      M.yuva_yukle(d,M.yuva_ofset(oa)); M.rr(true,X.ikili[op],f.kayit[t.b],d); bayrak_kaydet(d,bayrak_tur[op]); return
+    end
+    if not f.kayit[t.a] and M.sabit_mi(t.a) and d~=f.kayit[t.b] then
+      M.oku_hedef(t.a,d); M.rr(true,X.ikili[op],M.oku(t.b,2),d); bayrak_kaydet(d,bayrak_tur[op]); return
     end
     local ra=M.oku(t.a,1)
     local rb=M.oku(t.b,2)
@@ -4618,52 +6190,152 @@ function X.yeni(f,E,H)
     elseif d==rb and degismeli[op] then M.rr(true,X.ikili[op],ra,d)
     elseif d==rb then
       local k=H.kazi[3]; M.tasi(k,ra); M.rr(true,X.ikili[op],rb,k); M.tasi(d,k)
+      bayrak_kaydet(d,bayrak_tur[op]); return
     else M.tasi(d,ra); M.rr(true,X.ikili[op],rb,d) end
+    bayrak_kaydet(d,bayrak_tur[op])
+  end
+
+  function M.tst_uret(vid)
+    local v=f.d[vid]
+    local yuk=M.katlanmis_yuk(v)
+    if yuk then
+      local rn,ri,olcek,yer=M.adres_kur(yuk,3,2)
+      local m=M.sabit_mi(v.a)
+      if m and m>=0 and m<=0xffffffff then
+        M.mr(false,0xf7,0,rn,ri,olcek,yer,nil,4); u32(m); M.kazi_konum=E.kod_boy()
+      elseif m and m>=-2147483648 and m<=2147483647 then
+        M.mr(true,0xf7,0,rn,ri,olcek,yer,nil,4); i32(m); M.kazi_konum=E.kod_boy()
+      else
+        local ra=M.oku(v.a,1)
+        M.mr(true,0x85,ra,rn,ri,olcek,yer)
+      end
+      return
+    end
+    local m=M.sabit_mi(v.b)
+    local oa,ob=M.dokum_mu(v.a),M.dokum_mu(v.b)
+    if m and m>=0 and m<=0xffffffff then
+      local sr=oa and M.son_deger(M.yuva_ofset(oa))
+      if oa and not sr then M.mr(false,0xf7,0,TB,nil,1,M.yuva_ofset(oa)); u32(m)
+      else M.rr(false,0xf7,0,sr or M.oku(v.a,1)); u32(m) end
+      M.kazi_konum=E.kod_boy()
+    elseif m and m>=-2147483648 and m<=2147483647 then
+      local sr=oa and M.son_deger(M.yuva_ofset(oa))
+      if oa and not sr then M.mr(true,0xf7,0,TB,nil,1,M.yuva_ofset(oa)); i32(m)
+      else M.rr(true,0xf7,0,sr or M.oku(v.a,1)); i32(m) end
+      M.kazi_konum=E.kod_boy()
+    elseif oa and f.kayit[v.b] then
+      local sr=M.son_deger(M.yuva_ofset(oa))
+      if sr then M.rr(true,0x85,f.kayit[v.b],sr)
+      else M.mr(true,0x85,f.kayit[v.b],TB,nil,1,M.yuva_ofset(oa)) end
+    elseif f.kayit[v.a] and ob then
+      local sr=M.son_deger(M.yuva_ofset(ob))
+      if sr then M.rr(true,0x85,sr,f.kayit[v.a])
+      else M.mr(true,0x85,f.kayit[v.a],TB,nil,1,M.yuva_ofset(ob)) end
+    else M.rr(true,0x85,M.oku(v.b,2),M.oku(v.a,1)) end
   end
 
   function M.kiyas_uret(t)
+    if t.tst_bit then
+
+      local ra=M.oku(t.tst_bit[1],1); local rb=M.oku(t.tst_bit[2],2)
+      M.rr(true,0x0fa3,rb,ra)
+      return (t.iliski=='==') and 0x3 or 0x2
+    end
     if t.tst then
 
-      local v=f.d[t.tst]
-      local ra=M.oku(v.a,1); local m=M.sabit_mi(v.b)
-      if m and m>=-2147483648 and m<=2147483647 then M.rr(true,0xf7,0,ra); i32(m)
-      else M.rr(true,0x85,M.oku(v.b,2),ra) end
+      M.tst_uret(t.tst)
       return (t.isaretsiz and X.kosul_u or X.kosul)[t.iliski]
     end
     local yuk=M.katlanmis_yuk(t)
     if yuk then
-      local ra=M.oku(t.a,1)
-      local rn,ri,olcek,yer=M.adres_kur(yuk,3,2)
-      M.mr(true,0x3b,ra,rn,ri,olcek,yer)
+      if t.kaynasik_yuk_a then
+        local sv=M.sabit_mi(t.b)
+        if sv then
+          local rn,ri,olcek,yer=M.adres_kur(yuk,3,2)
+          if yuk.bit==64 then M.grup_imm_mem(true,7,rn,ri,olcek,yer,sv)
+          elseif yuk.bit==32 then M.grup_imm_mem(false,7,rn,ri,olcek,yer,sv)
+          else M.mr(false,0x80,7,rn,ri,olcek,yer,nil,1); b1(sv&0xff) end
+        else
+          local rb=M.oku(t.b,1)
+          local rn,ri,olcek,yer=M.adres_kur(yuk,3,2)
+          M.mr(true,0x39,rb,rn,ri,olcek,yer)
+        end
+      else
+        local ra=M.oku(t.a,1)
+        local rn,ri,olcek,yer=M.adres_kur(yuk,3,2)
+        M.mr(true,0x3b,ra,rn,ri,olcek,yer)
+      end
       return (t.isaretsiz and X.kosul_u or X.kosul)[t.iliski]
     end
     local sv=M.sabit_mi(t.b)
-    local ra=M.oku(t.a,1)
+    local oa,ob=M.dokum_mu(t.a),M.dokum_mu(t.b)
     if sv and sv>=-2147483648 and sv<=2147483647 then
-      if sv==0 then M.rr(true,0x85,ra,ra) else M.grup_imm(7,ra,sv) end
+      local sr=oa and M.son_deger(M.yuva_ofset(oa))
+      if oa and not sr then
+        M.grup_imm_mem(true,7,TB,nil,1,M.yuva_ofset(oa),sv)
+      else
+        local ra=sr or M.oku(t.a,1)
+        if sv==0 then
+          if not M.bayrak_hazir(ra,t.iliski,t.isaretsiz) then M.rr(true,0x85,ra,ra) end
+        else M.grup_imm(7,ra,sv) end
+      end
+    elseif f.kayit[t.a] and ob then
+      local sr=M.son_deger(M.yuva_ofset(ob))
+      if sr then M.rr(true,0x39,sr,f.kayit[t.a])
+      else M.mr(true,0x3b,f.kayit[t.a],TB,nil,1,M.yuva_ofset(ob)) end
+    elseif oa and f.kayit[t.b] then
+      local sr=M.son_deger(M.yuva_ofset(oa))
+      if sr then M.rr(true,0x39,f.kayit[t.b],sr)
+      else M.mr(true,0x39,f.kayit[t.b],TB,nil,1,M.yuva_ofset(oa)) end
+    elseif oa and ob then
+      local ra=M.oku(t.a,1)
+      local sb=M.son_deger(M.yuva_ofset(ob))
+      if sb then M.rr(true,0x39,sb,ra)
+      else M.mr(true,0x3b,ra,TB,nil,1,M.yuva_ofset(ob)) end
     else
+      local ra=M.oku(t.a,1)
       M.rr(true,0x39,M.oku(t.b,2),ra)
     end
     return (t.isaretsiz and X.kosul_u or X.kosul)[t.iliski]
   end
 
   function M.setcc(c,d)
-    local rex=0x40|((d>>3)&1)
-    b1(rex); b1(0x0f); b1(0x90|c); b1(0xc0|(d&7))
-    M.rr(true,0x0fb6,d,d)
+    kazi_kontrol(); kazi_boz(d)
+    if d<4 then
+      b1(0x0f); b1(0x90|c); b1(0xc0|d)
+      M.kazi_konum=E.kod_boy()
+      M.rr(false,0x0fb6,d,d)
+    else
+      local rex=0x40|((d>>3)&1)
+      b1(rex); b1(0x0f); b1(0x90|c); b1(0xc0|(d&7))
+      M.kazi_konum=E.kod_boy()
+      M.rr(true,0x0fb6,d,d)
+    end
   end
 
   function M.genislet_uret(t,d)
+    local oa=M.dokum_mu(t.a)
+    if oa and not M.son_deger(M.yuva_ofset(oa)) then
+      local o=M.yuva_ofset(oa)
+      if t.bit==64 then M.yuva_yukle(d,o); return end
+      if t.bit==32 then
+        if t.isaretli then M.mr(true,0x63,d,TB,nil,1,o) else M.mr(false,0x8b,d,TB,nil,1,o) end
+      elseif t.bit==16 then M.mr(t.isaretli,t.isaretli and 0x0fbf or 0x0fb7,d,TB,nil,1,o)
+      else M.mr(t.isaretli,t.isaretli and 0x0fbe or 0x0fb6,d,TB,nil,1,o) end
+      return
+    end
     local ra=M.oku(t.a,1)
     if t.bit==64 then M.tasi(d,ra); return end
     if t.bit==32 then
       if t.isaretli then M.rr(true,0x63,d,ra) else M.rr(false,0x89,ra,d) end
-    elseif t.bit==16 then M.rr(true,t.isaretli and 0x0fbf or 0x0fb7,d,ra)
+    elseif t.bit==16 then M.rr(t.isaretli,t.isaretli and 0x0fbf or 0x0fb7,d,ra)
     else
-      if not t.isaretli and ra<4 then M.rr(true,0x0fb6,d,ra)
+      if not t.isaretli and ra<4 then M.rr(false,0x0fb6,d,ra)
       else
+        kazi_kontrol(); kazi_boz(d)
         local rex=0x48|(((d>>3)&1)<<2)|((ra>>3)&1)
         b1(rex); b1(0x0f); b1(t.isaretli and 0xbe or 0xb6); b1(0xc0|((d&7)<<3)|(ra&7))
+        M.kazi_konum=E.kod_boy()
       end
     end
   end
@@ -4691,14 +6363,26 @@ function X.yeni(f,E,H)
     elseif bit==32 then
       if t.isaretli then M.mr(true,0x63,d,rn,ri,olcek,yer)
       else M.mr(false,0x8b,d,rn,ri,olcek,yer) end
-    elseif bit==16 then M.mr(true,t.isaretli and 0x0fbf or 0x0fb7,d,rn,ri,olcek,yer)
-    else M.mr(true,t.isaretli and 0x0fbe or 0x0fb6,d,rn,ri,olcek,yer) end
+    elseif bit==16 then M.mr(t.isaretli,t.isaretli and 0x0fbf or 0x0fb7,d,rn,ri,olcek,yer)
+    else M.mr(t.isaretli,t.isaretli and 0x0fbe or 0x0fb6,d,rn,ri,olcek,yer) end
   end
 
   function M.sakla_uret(t)
     local rn,ri,olcek,yer=M.adres_kur(t,1,2)
-    local rv=M.oku(t.b,3)
     local bit=t.bit
+    local sv=not f.kayit[t.b] and M.sabit_mi(t.b)
+    if sv then
+      if bit==64 and sv>=-2147483648 and sv<=2147483647 then
+        M.mr(true,0xc7,0,rn,ri,olcek,yer,nil,4); i32(sv); M.kazi_konum=E.kod_boy(); return
+      elseif bit==32 then
+        M.mr(false,0xc7,0,rn,ri,olcek,yer,nil,4); u32(sv&0xffffffff); M.kazi_konum=E.kod_boy(); return
+      elseif bit==16 then
+        b1(0x66); M.mr(false,0xc7,0,rn,ri,olcek,yer,nil,2); b1(sv&0xff); b1((sv>>8)&0xff); M.kazi_konum=E.kod_boy(); return
+      elseif bit==8 then
+        M.mr(false,0xc6,0,rn,ri,olcek,yer,nil,1); b1(sv&0xff); M.kazi_konum=E.kod_boy(); return
+      end
+    end
+    local rv=M.oku(t.b,3)
     if bit==64 then M.mr(true,0x89,rv,rn,ri,olcek,yer)
     elseif bit==32 then M.mr(false,0x89,rv,rn,ri,olcek,yer)
     elseif bit==16 then b1(0x66); M.mr(false,0x89,rv,rn,ri,olcek,yer)
@@ -4734,10 +6418,11 @@ function X.yeni(f,E,H)
   end
 
   function M.carp_yuksek_uret(t,d,isaretli)
-    local rb=M.oku(t.b,2)
+    local ra,rb=M.oku(t.a,1),M.oku(t.b,2)
+    if ra~=0 and rb==0 then ra,rb=rb,ra end
     local k=rb
     if rb==0 or rb==2 then k=H.kazi[2]; M.tasi(k,rb) end
-    M.tasi(0,M.oku(t.a,1))
+    M.tasi(0,ra)
     M.rr(true,0xf7,isaretli and 5 or 4,k)
     M.tasi(d,2)
   end
@@ -4839,7 +6524,32 @@ function X.yeni(f,E,H)
     end
   end
 
+  function M.kaydet(t)
+    local L=f.cagri_kaydet and f.cagri_kaydet[t.konum]
+    if L then
+      for _,x in ipairs(L) do
+        local oa=M.yuva_ofset(x[2])
+        if x[4]~=false and not (M.kayitli_yuva and x[3] and M.kayitli_yuva[oa]==x[3]) then
+          M.yuva_sakla(x[1],oa)
+          if M.kayitli_yuva and x[3] then M.kayitli_yuva[oa]=x[3] end
+        end
+      end
+    end
+    return L
+  end
+  function M.geri_yukle(L)
+    if L then
+      for _,x in ipairs(L) do
+        if x[5]~=false then M.yuva_yukle(x[1],M.yuva_ofset(x[2])) end
+      end
+    end
+  end
   function M.cagri_uret(t,d)
+    local L=M.kaydet(t)
+    M.cagri_uret_ic(t,d)
+    M.geri_yukle(L)
+  end
+  function M.cagri_uret_ic(t,d)
     local n=#t.args
     local reg=H.abi
     local kayitli=math.min(#reg,n)
@@ -4860,6 +6570,7 @@ function X.yeni(f,E,H)
       local sv=M.sabit_mi(a)
       if sv then cift[#cift+1]={reg[i],nil,sv}
       elseif f.kayit[a] then cift[#cift+1]={reg[i],f.kayit[a]}
+      elseif f.d[a].remat then cift[#cift+1]={reg[i],nil,nil,nil,f.d[a]}
       else cift[#cift+1]={reg[i],nil,nil,M.yuva_ofset(f.dokum[a])} end
     end
     M.paralel(cift)
@@ -4886,6 +6597,11 @@ function X.yeni(f,E,H)
   end
 
   function M.ic_uret(t,d)
+    local L=M.kaydet(t)
+    M.ic_uret_ic(t,d)
+    M.geri_yukle(L)
+  end
+  function M.ic_uret_ic(t,d)
     local dugum=t.dugum
     if H.ic_bozan and H.ic_bozan[t.ad] then
 
@@ -4899,6 +6615,7 @@ function X.yeni(f,E,H)
         else
           yeni[3][i]={'ybreg',regs[i],type=dugum[3][i].type}
           if f.kayit[a] then cift[#cift+1]={regs[i],f.kayit[a]}
+          elseif f.d[a].remat then cift[#cift+1]={regs[i],nil,nil,nil,f.d[a]}
           else cift[#cift+1]={regs[i],nil,nil,M.yuva_ofset(f.dokum[a])} end
         end
       end
@@ -4910,10 +6627,11 @@ function X.yeni(f,E,H)
     if Y.x64_ic_hizli and Y.x64_dilim[t.ad] then
 
       local n=#t.args; local boy=16*n
+      local stub_ek=(Y.simd_stub and Y.x64_stub_dilim[t.ad]) and 16 or 0
       local yeni={'call',dugum[2],{},type=dugum.type,x64_hazir=true}
       for k,v in pairs(dugum) do if type(k)=='string' then yeni[k]=v end end
-      M.grup_imm(5,4,boy)
-      M.rsp_ek=boy
+      M.grup_imm(5,4,boy+stub_ek)
+      M.rsp_ek=boy+stub_ek
       for i,a in ipairs(t.args) do
         local sv=M.sabit_mi(a)
         local ft=dugum[3][i].type=='f32' or dugum[3][i].type=='f64'
@@ -4975,39 +6693,60 @@ function X.yeni(f,E,H)
   function M.komut(t,b)
     local op=t.op
     if op=='sabit' then
-      if f.kayit[t.id] then M.anlik(t.s,f.kayit[t.id]) end
+      if f.kayit[t.id] then
+        M.anlik(t.s,f.kayit[t.id])
+        if f.tanimda_sakla and f.tanimda_sakla[t.id] then
+          M.yuva_sakla(f.kayit[t.id],M.yuva_ofset(f.tanimda_sakla[t.id]))
+        end
+      end
       return
     end
-    if op=='phi' or op=='param' or t.kaynasik then return end
+    if op=='phi' or op=='param' or t.kaynasik or t.remat then return end
     local d=M.hedef(t.id)
     if X.ikili[op] or op=='carp' or op=='sola' or op=='saga' then M.ikili_uret(t,d)
     elseif op=='bol' or op=='kalan' then M.bol_uret(t,d)
     elseif op=='kiyas' then M.setcc(M.kiyas_uret(t),d)
     elseif op=='sec' then
 
-      local c,ry,rx
+      local c
       if t.kaynasik_kiyas then
         local k=f.d[t.kaynasik_kiyas]
-        if t.bayrak_yeniden then c=(k.isaretsiz and X.kosul_u or X.kosul)[k.iliski]
+        if t.bayrak_yeniden then
+          c=k.tst_bit and ((k.iliski=='==') and 0x3 or 0x2) or (k.isaretsiz and X.kosul_u or X.kosul)[k.iliski]
         else c=M.kiyas_uret(k) end
-        M.bayrak_koru=true
-        ry=M.oku(t.c,2); rx=M.oku(t.b,3)
-        M.bayrak_koru=false
+      elseif t.tst_bit then
+        local ra=M.oku(t.tst_bit[1],1); local rb=M.oku(t.tst_bit[2],2)
+        M.rr(true,0x0fa3,rb,ra); c=0x2
+      elseif t.tst then
+        M.tst_uret(t.tst); c=X.kosul['!=']
       else
-        local rc=M.oku(t.a,1)
-        ry=M.oku(t.c,2); rx=M.oku(t.b,3)
-        M.rr(true,0x85,rc,rc); c=X.kosul['!=']
+        local oa=M.dokum_mu(t.a)
+        local sr=oa and M.son_deger(M.yuva_ofset(oa))
+        if oa and not sr then M.grup_imm_mem(true,7,TB,nil,1,M.yuva_ofset(oa),0)
+        else local rc=sr or M.oku(t.a,1); if not M.bayrak_hazir(rc,'!=',false) then M.rr(true,0x85,rc,rc) end end
+        c=X.kosul['!=']
       end
-
-      if d==rx and d~=ry then
-        M.rr(true,0x0f40|X.ters[c],d,ry)
-      else
-        M.tasi(d,ry)
-        if d~=rx then M.rr(true,0x0f40|c,d,rx) end
+      M.bayrak_koru=true
+      local rb,rc=f.kayit[t.b],f.kayit[t.c]
+      local ob,oc=M.dokum_mu(t.b),M.dokum_mu(t.c)
+      if rb and d==rb and d~=rc then
+        local sr=oc and M.son_deger(M.yuva_ofset(oc))
+        if oc and not sr then M.mr(true,0x0f40|X.ters[c],d,TB,nil,1,M.yuva_ofset(oc))
+        else M.rr(true,0x0f40|X.ters[c],d,sr or M.oku(t.c,2)) end
+      elseif rc and d==rc and d~=rb then
+        local sr=ob and M.son_deger(M.yuva_ofset(ob))
+        if ob and not sr then M.mr(true,0x0f40|c,d,TB,nil,1,M.yuva_ofset(ob))
+        else M.rr(true,0x0f40|c,d,sr or M.oku(t.b,3)) end
+      elseif rb==nil or d~=rb then
+        M.oku_hedef(t.c,d)
+        local sr=ob and M.son_deger(M.yuva_ofset(ob))
+        if ob and not sr then M.mr(true,0x0f40|c,d,TB,nil,1,M.yuva_ofset(ob))
+        else local rx=sr or M.oku(t.b,3); if d~=rx then M.rr(true,0x0f40|c,d,rx) end end
       end
+      M.bayrak_koru=false
     elseif op=='genislet' then M.genislet_uret(t,d)
-    elseif op=='tersle' then M.tasi(d,M.oku(t.a,1)); M.rr(true,0xf7,3,d)
-    elseif op=='bitnot' then M.tasi(d,M.oku(t.a,1)); M.rr(true,0xf7,2,d)
+    elseif op=='tersle' then M.oku_hedef(t.a,d); M.rr(true,0xf7,3,d); bayrak_kaydet(d,'arit')
+    elseif op=='bitnot' then M.oku_hedef(t.a,d); M.rr(true,0xf7,2,d)
     elseif op=='yukle' then M.yukle_uret(t,d)
     elseif op=='sakla' then M.sakla_uret(t); return
     elseif op=='yuva_adres' then M.mr(true,0x8d,d,TB,nil,1,M.yuva_ofset(t.ofset))
@@ -5029,16 +6768,24 @@ function X.yeni(f,E,H)
     elseif op=='carp_yuksek_s' then M.carp_yuksek_uret(t,d,true)
     elseif op=='bit_say' then
       if H.popcnt then
-        local ra=M.oku(t.a,1)
-        b1(0xf3); M.rr(true,0x0fb8,d,ra)
+        local oa=M.dokum_mu(t.a)
+        if oa and not M.son_deger(M.yuva_ofset(oa)) then
+          b1(0xf3); M.mr(true,0x0fb8,d,TB,nil,1,M.yuva_ofset(oa))
+        else
+          local ra=M.oku(t.a,1); b1(0xf3); M.rr(true,0x0fb8,d,ra)
+        end
       else
         M.swar(d,M.oku(t.a,1),{0x5555555555555555,0x3333333333333333,
                                0x0f0f0f0f0f0f0f0f,0x0101010101010101})
       end
     elseif op=='ilk_bit' then
       if H.bmi1 then
-        local ra=M.oku(t.a,1)
-        b1(0xf3); M.rr(true,0x0fbc,d,ra)
+        local oa=M.dokum_mu(t.a)
+        if oa and not M.son_deger(M.yuva_ofset(oa)) then
+          b1(0xf3); M.mr(true,0x0fbc,d,TB,nil,1,M.yuva_ofset(oa))
+        else
+          local ra=M.oku(t.a,1); b1(0xf3); M.rr(true,0x0fbc,d,ra)
+        end
       else
         local k=H.kazi[2]
         M.rr(true,0x0fbc,k,M.oku(t.a,1)); M.anlik(64,d); M.rr(true,0x0f45,d,k)
@@ -5047,10 +6794,12 @@ function X.yeni(f,E,H)
       local k=H.kazi[2]
       M.rr(true,0x0fbd,k,M.oku(t.a,1)); M.anlik(-1,d); M.rr(true,0x0f45,d,k)
     elseif op=='bayt_ters' then
-      M.tasi(d,M.oku(t.a,1))
+      M.oku_hedef(t.a,d)
       b1(d>=8 and 0x49 or 0x48); b1(0x0f); b1(0xc8|(d&7))
     elseif op=='bit_ters' then M.bit_ters_uret(d,M.oku(t.a,1))
-    elseif op=='ongetir' then M.mr(false,0x0f18,1,M.oku(t.a,1),nil,1,0); return
+    elseif op=='ongetir' then
+      local rn,ri,olcek,yer=M.adres_kur(t,1,2)
+      M.mr(false,0x0f18,1,rn,ri,olcek,yer); return
     elseif op=='bekle' then hex('f3 90'); return
     elseif op=='ftopla' or op=='fcikar' or op=='fcarp' or op=='fbol'
         or op=='fkiyas' or op=='fkarekok' or op=='fters' then M.float_uret(t,d)
@@ -5088,7 +6837,7 @@ function X.yeni(f,E,H)
         if n-o>=16 then b1(0xf3); M.mr(false,0x0f6f,0,rs,nil,1,o); b1(0xf3); M.mr(false,0x0f7f,0,rd,nil,1,o); o=o+16 end
         if n-o>=8 then local r=H.kazi[3]; M.mr(true,0x8b,r,rs,nil,1,o); M.mr(true,0x89,r,rd,nil,1,o); o=o+8 end
       end
-      M.tasi(d,rd)
+      if f.kayit[t.id] or f.dokum[t.id] then M.tasi(d,rd) end
       return
     end
     local parca={}
@@ -5127,7 +6876,7 @@ function X.yeni(f,E,H)
         end
       end
     end
-    M.tasi(d,rd)
+    if f.kayit[t.id] or f.dokum[t.id] then M.tasi(d,rd) end
   end
 
   function M.hedef_coz(b)
@@ -5152,9 +6901,27 @@ function X.yeni(f,E,H)
   end
   function M.kosul_uret(son,sonraki)
     local dogru,yanlis=M.hedef_coz(son.dogru),M.hedef_coz(son.yanlis)
+    if not son.kaynasik_kiyas and not son.tst and not son.tst_bit then
+      local sv=M.sabit_mi(son.a)
+      if sv~=nil then
+        local h=(sv~=0) and dogru or yanlis
+        if h~=sonraki then E.jump(h.etiket) end
+        return
+      end
+    end
     local c
     if son.kaynasik_kiyas then c=M.kiyas_uret(f.d[son.kaynasik_kiyas])
-    else local r=M.oku(son.a,1); M.rr(true,0x85,r,r); c=X.kosul['!='] end
+    elseif son.tst_bit then
+      local ra=M.oku(son.tst_bit[1],1); local rb=M.oku(son.tst_bit[2],2)
+      M.rr(true,0x0fa3,rb,ra); c=0x2
+    elseif son.tst then M.tst_uret(son.tst); c=X.kosul['!=']
+    else
+      local oa=M.dokum_mu(son.a)
+      local sr=oa and M.son_deger(M.yuva_ofset(oa))
+      if oa and not sr then M.grup_imm_mem(true,7,TB,nil,1,M.yuva_ofset(oa),0)
+      else local r=sr or M.oku(son.a,1); if not M.bayrak_hazir(r,'!=',false) then M.rr(true,0x85,r,r) end end
+      c=X.kosul['!=']
+    end
     if sonraki==yanlis then E.kosul_dal64(dogru.etiket,c)
     elseif sonraki==dogru then E.kosul_dal64(yanlis.etiket,X.ters[c])
     else E.kosul_dal64(dogru.etiket,c); E.jump(yanlis.etiket) end
@@ -5162,7 +6929,7 @@ function X.yeni(f,E,H)
   function M.blok_uret(b,sonraki)
     Y.hiza_iste(f,E,b,H)
     E.mark(b.etiket)
-    M.son_yuk=nil
+    M.son_yuk=nil; M.bayrak=nil; M.kayitli_yuva={}; M.kazi_ofset={}; M.kazi_konum=E.kod_boy()
     if Y.sayac and E.sayac_global then
 
       local L=Y.sayac.liste; local idx=#L
@@ -5188,8 +6955,7 @@ function X.yeni(f,E,H)
     elseif son.op=='kosul' then
       M.kosul_uret(son,sonraki)
     elseif son.op=='don' then
-      local sv=M.sabit_mi(son.a)
-      if sv then M.anlik(sv,0) else M.tasi(0,M.oku(son.a,1)) end
+      M.oku_hedef(son.a,0)
       E.jump(f.bitis)
     elseif son.op=='tuzak' then hex('0f 0b') end
   end
@@ -5248,7 +7014,7 @@ function X.yeni(f,E,H)
       uw_kayitlar[#uw_kayitlar+1]={r,cikis+(i-1)*8,E.kod_boy()-uw_bas}
     end
     local uw_prolog=E.kod_boy()-uw_bas
-    local cift={}
+    local cift,ts_yaz={},{}
     for _,b in ipairs(f.duz) do
       for _,id in ipairs(b.k) do
         local t=f.d[id]
@@ -5268,10 +7034,14 @@ function X.yeni(f,E,H)
               M.yuva_sakla(r,M.yuva_ofset(f.dokum[id]))
             end
           end
+          if hd and f.tanimda_sakla and f.tanimda_sakla[id] then
+            ts_yaz[#ts_yaz+1]={hd,f.tanimda_sakla[id]}
+          end
         end
       end
     end
     M.paralel(cift)
+    for _,x in ipairs(ts_yaz) do M.yuva_sakla(x[1],M.yuva_ofset(x[2])) end
     M.duz_sira={}
     for i,b in ipairs(f.duz) do M.duz_sira[b]=i end
     M.elenen={}
@@ -5291,7 +7061,9 @@ function X.yeni(f,E,H)
             for _,g in ipairs(p.girdi) do if g[1]==b then kaynak=g[2] end end
             if kaynak then
               local rp,rk=f.kayit[id],f.kayit[kaynak]
-              if not (rp and rk and rp==rk) and not (not rp and not f.dokum[id]) then bos=false end
+              local ayni_yuva=(not rp and not rk and f.dokum[id] and f.dokum[kaynak]==f.dokum[id])
+              if (not (rp and rk and rp==rk) and not (not rp and not f.dokum[id]) and not ayni_yuva)
+                 or (kaynak~=id and f.tanimda_sakla and f.tanimda_sakla[id]) then bos=false end
             end
           end
           if bos then M.elenen[b]=true end
@@ -5354,6 +7126,10 @@ function Y.x64_hedef(windows)
   H.yuk_katlama=true
   H.x64=true
   H.genel_katlama=os.getenv('YB_GENEL')~='0'
+  H.remat_adres=os.getenv('YB_REMAT')~='0'
+  H.cagri_kaydet=os.getenv('YB_X64_CAGRI_KAYDET')~='0'
+  H.cagri_kaydet_carpan=tonumber(os.getenv('YB_X64_CAGRI_CARPAN') or '4')
+  H.cagri_kaydet_max=tonumber(os.getenv('YB_X64_CAGRI_MAX') or '2')
 
   if Y.x64_ic_hizli and os.getenv('YB_X64_YMM')~='0' then
     H.ymm_bellek=true
@@ -5555,8 +7331,24 @@ function Y.araliklar(f,H)
           local y=f.d[t.kaynasik_yuk]
           kullan(y.a); kullan(y.c)
         end
+        if t.kaynasik_kiyas then
+          local k=f.d[t.kaynasik_kiyas]
+          if k and k.kaynasik_yuk then
+            local y=f.d[k.kaynasik_yuk]
+            kullan(y.a); kullan(y.c)
+          end
+          if k and k.kaynasik_ek then
+            for _,e in ipairs(k.kaynasik_ek) do
+              local ye=f.d[e]; kullan(ye.a); kullan(ye.b); kullan(ye.c)
+              if ye.kaynasik_yuk then local ly=f.d[ye.kaynasik_yuk]; kullan(ly.a); kullan(ly.c) end
+            end
+          end
+        end
         if t.kaynasik_ek then
-          for _,e in ipairs(t.kaynasik_ek) do local y=f.d[e]; kullan(y.a); kullan(y.b); kullan(y.c) end
+          for _,e in ipairs(t.kaynasik_ek) do
+            local y=f.d[e]; kullan(y.a); kullan(y.b); kullan(y.c)
+            if y.kaynasik_yuk then local ly=f.d[y.kaynasik_yuk]; kullan(ly.a); kullan(ly.c) end
+          end
         end
         if t.args then for _,x in ipairs(t.args) do kullan(x) end end
         if t.dolayli then kullan(t.dolayli) end
@@ -5626,6 +7418,7 @@ Y.takma_ad_ok=os.getenv('YB_TAKMA')~='0'
 Y.bellek_terfi_ok=os.getenv('YB_TERFI')~='0'
 function Y.bellek_terfi(f)
   if not Y.bellek_terfi_ok or not Y.takma_ad_ok then return false end
+  Y.kok_analiz(f)
   local degisti=false
   for _,d in ipairs(Y.dongular(f)) do
     local on=Y.on_blok(f,d)
@@ -5705,42 +7498,198 @@ function Y.bellek_terfi(f)
   end
   return degisti
 end
+function Y.kok_analiz(f)
+  local kok,kacan={},{}
+  local function izle(id,derin)
+    if not id or derin>12 then return nil end
+    local k=kok[id]
+    if k~=nil then return k~=false and k or nil end
+    kok[id]=false
+    local t=f.d[id]
+    if not t then return nil end
+    local r
+    if t.op=='yuva_adres' then r={tur='yuva',ofset=t.ofset}
+    elseif t.op=='genel_adres' and t.g then r={tur='genel',g=t.g,readonly=t.g.readonly and true or false}
+    elseif t.op=='kopya' then r=izle(t.a,derin+1)
+    elseif t.op=='topla' then
+      local ka,kb=izle(t.a,derin+1),izle(t.b,derin+1)
+      if ka and kb then
+        if ka.tur=='yuva' then kacan[ka.ofset]=true end
+        if kb.tur=='yuva' then kacan[kb.ofset]=true end
+      else r=ka or kb end
+    elseif t.op=='cikar' then
+      local ka,kb=izle(t.a,derin+1),izle(t.b,derin+1)
+      if kb and kb.tur=='yuva' then kacan[kb.ofset]=true end
+      if not kb then r=ka end
+    end
+    kok[id]=r or false
+    return r
+  end
+  local function kacir(id)
+    local k=id and izle(id,0)
+    if k and k.tur=='yuva' then kacan[k.ofset]=true end
+  end
+  for _,b in ipairs(f.bloklar) do
+    for _,id in ipairs(b.k) do
+      local t=f.d[id]
+      local op=t.op
+      izle(id,0)
+      if op=='yukle' or op=='ongetir' then
+        if t.c then kacir(t.c) end
+      elseif op=='sakla' then
+        kacir(t.b); if t.c then kacir(t.c) end
+      elseif op=='bkopya' or op=='bsifir' then
+
+      elseif op=='topla' or op=='kopya' or op=='yuva_adres' or op=='genel_adres' or op=='sabit' then
+      elseif op=='cikar' then
+        kacir(t.b)
+      elseif op=='phi' then
+        for _,g in ipairs(t.girdi) do kacir(g[2]) end
+      else
+        kacir(t.a); kacir(t.b); kacir(t.c); kacir(t.dolayli)
+        if t.args then for _,x in ipairs(t.args) do kacir(x) end end
+      end
+    end
+  end
+  f.kok=kok; f.kacan_yuva=kacan
+end
+
+function Y.erisim_koku(f,t)
+  if not f.kok or not t or not t.a then return nil end
+  local k=f.kok[Y.coz(f,t.a)]
+  if k and k~=false then return k end
+end
+
 function Y.ayrik(f,x,y)
   if not Y.takma_ad_ok then return false end
+  local kx,ky=Y.erisim_koku(f,x),Y.erisim_koku(f,y)
+  if (kx and kx.readonly) or (ky and ky.readonly) then return true end
   local p,q=x.bolge,y.bolge
-  if not p or not q then return false end
-  if Y.coz(f,p.kok)~=Y.coz(f,q.kok) then return false end
-  return p.ofs+p.boy<=q.ofs or q.ofs+q.boy<=p.ofs
+  if p and q and Y.coz(f,p.kok)==Y.coz(f,q.kok) then
+    if p.ofs+p.boy<=q.ofs or q.ofs+q.boy<=p.ofs then return true end
+  end
+  if kx and ky then
+    if kx.tur~=ky.tur then return true end
+    if kx.tur=='genel' and kx.g~=ky.g then return true end
+    if kx.tur=='yuva' and kx.ofset~=ky.ofset then return true end
+  elseif kx and kx.tur=='yuva' and not (f.kacan_yuva and f.kacan_yuva[kx.ofset]) then
+    return true
+  elseif ky and ky.tur=='yuva' and not (f.kacan_yuva and f.kacan_yuva[ky.ofset]) then
+    return true
+  end
+  return false
+end
+
+local function yuk_deger_uygun(f,vid,bit,isaretli)
+  if bit==64 then return true end
+  local v=f.d[vid]
+  if not v then return false end
+  if v.op=='sabit' then
+    if isaretli then local lim=1<<(bit-1); return v.s>=-lim and v.s<lim
+    else return v.s>=0 and v.s<(1<<bit) end
+  end
+  if (v.op=='yukle' or v.op=='genislet') and v.bit==bit and v.isaretli==isaretli then return true end
+  if (v.op=='yukle' or v.op=='genislet') and v.bit<bit and not v.isaretli then return true end
+  local bs=Y.bit_siniri(f,vid,0)
+  if bs and ((not isaretli and bs<=bit) or (isaretli and bs<bit)) then return true end
+  return false
 end
 
 function Y.yuk_ele(f)
   local degisti=false
-  for _,b in ipairs(f.bloklar) do
-    local gorulen={}
+  Y.kok_analiz(f)
+  local function anahtar(t,bit,isaretli)
+    return table.concat({tostring(Y.coz(f,t.a)),tostring(t.c and Y.coz(f,t.c) or nil),
+                         tostring(t.ofset or 0),tostring(bit),tostring(isaretli),
+                         tostring(t.olcek or 1)},'|')
+  end
+  local function kopya_tablo(m)
+    local r={}
+    for k,v in pairs(m) do r[k]=v end
+    return r
+  end
+
+  local blok_bozan,blok_saklar={},{}
+  for _,b in ipairs(f.duz) do
+    local bs={}
+    for _,id in ipairs(b.k) do
+      local t=f.d[id]
+      if t.op=='sakla' then bs[#bs+1]=t
+      elseif t.op=='cagri' or t.op=='ic' or t.op=='atomik'
+          or t.op=='bkopya' or t.op=='bsifir' then blok_bozan[b]=true; break end
+    end
+    blok_saklar[b]=bs
+  end
+  local function gez(b,giris)
+    local gorulen=kopya_tablo(giris)
     for _,id in ipairs(b.k) do
       local t=f.d[id]
       if t.op=='yukle' then
-        local a=table.concat({tostring(t.a),tostring(t.c),tostring(t.ofset or 0),
-                              tostring(t.bit),tostring(t.isaretli),tostring(t.olcek or 1)},'|')
+        local a=anahtar(t,t.bit,t.isaretli)
         local onceki=gorulen[a]
-        if onceki and f.d[onceki].op=='yukle' then
-          t.op='kopya'; t.a=onceki; t.b=nil; t.c=nil; degisti=true
+        if onceki and onceki.val and f.d[onceki.val] and f.d[onceki.val].op~='kopya' then
+          t.op='kopya'; t.a=onceki.val; t.b=nil; t.c=nil; degisti=true
         else
-          gorulen[a]=id
+          gorulen[a]={val=id,erisim=t}
         end
       elseif t.op=='sakla' then
-
         local y={}
         for k,v in pairs(gorulen) do
-          if Y.ayrik(f,t,f.d[v]) then y[k]=v end
+          if Y.ayrik(f,t,v.erisim) then y[k]=v end
         end
         gorulen=y
-      elseif t.op=='cagri' or t.op=='ic' or t.op=='atomik'
-          or t.op=='bkopya' or t.op=='bsifir' then
+
+        local vid=Y.coz(f,t.b)
+        if vid and f.d[vid] and f.d[vid].op~='kopya' then
+          if yuk_deger_uygun(f,vid,t.bit,false) then
+            gorulen[anahtar(t,t.bit,false)]={val=vid,erisim=t}
+          end
+          if yuk_deger_uygun(f,vid,t.bit,true) then
+            gorulen[anahtar(t,t.bit,true)]={val=vid,erisim=t}
+          end
+        end
+      elseif t.op=='atomik' or t.op=='bkopya' or t.op=='bsifir' then
+        local y={}
+        for k,v in pairs(gorulen) do
+          local rk=Y.erisim_koku(f,v.erisim)
+          if rk and rk.readonly then y[k]=v end
+        end
+        gorulen=y
+      elseif t.op=='cagri' or t.op=='ic' then
+
         gorulen={}
       end
     end
+    for _,c in ipairs(f.dom_cocuk[b.no]) do
+      local cg={}
+      if #c.oncul==1 and c.oncul[1]==b then
+        cg=gorulen
+      elseif #c.oncul>=2 then
+        local guvenli=true
+        for _,o in ipairs(c.oncul) do
+          if o~=b then
+            if Y.baskin_mi(f,c,o) or blok_bozan[o] or #o.oncul~=1 or o.oncul[1]~=b then
+              guvenli=false; break
+            end
+          end
+        end
+        if guvenli then
+          cg=kopya_tablo(gorulen)
+          for _,o in ipairs(c.oncul) do
+            if o~=b then
+              for _,st in ipairs(blok_saklar[o] or {}) do
+                local y={}
+                for k,v in pairs(cg) do if Y.ayrik(f,st,v.erisim) then y[k]=v end end
+                cg=y
+              end
+            end
+          end
+        end
+      end
+      gez(c,cg)
+    end
   end
+  gez(f.duz[1],{})
   return degisti
 end
 
@@ -5923,9 +7872,10 @@ if Y.pgo and not Y.sayac then
   local atla={['--arch']=1,['--cpu']=1,['--instruction']=1,['--output']=1,['-o']=1,['--pgo']=1,['--profil']=1,['--harita']=1,['--dokum']=1}
   for i=2,#arg,2 do if not atla[arg[i]] then komut=komut..' '..arg[i]..' '..q(arg[i+1]) end end
   local ins=instruction:sub(1,6)=='avx512' and 'avx2' or instruction
+  local pgo_env=(ins~=instruction) and ('YB_PGO_INS='..instruction..' ') or ''
   local d=os.tmpname();os.remove(d);os.execute('mkdir -p '..q(d))
   local m=d..'/m'
-  komut=komut..' --arch '..hs..' --cpu '..target..' --instruction '..ins..' --sayac '..q(m..'.s')..' --output '..q(m)
+  komut=pgo_env..komut..' --arch '..hs..' --cpu '..target..' --instruction '..ins..' --sayac '..q(m..'.s')..' --output '..q(m)
   local function tur(ek)
     os.remove(d..'/t_sayac.bin')
     if not os.execute(komut..ek..' >/dev/null') then fail('--pgo: sayaçlı derleme başarısız') end
@@ -5942,12 +7892,14 @@ if Y.pgo and not Y.sayac then
     return p,giris
   end
   local giris;Y.profil,giris=tur('')
-  if target=='x86_64' then
+  if os.getenv('YB_PGO_INL')~='0' then
     local ust=0;for _,n in pairs(giris) do ust=math.max(ust,n) end
-    local f=assert(io.open(d..'/sicak','w'))
-    for fn,n in pairs(giris) do if n>=0.1*ust then Y.profil_sicak=Y.profil_sicak or {};Y.profil_sicak[fn]=true;f:write('I '..fn..' 1\n') end end
-    f:close()
-    if Y.profil_sicak then Y.profil=tur(' --profil '..q(d..'/sicak')) end
+    if ust>0 then
+      local f=assert(io.open(d..'/sicak','w'))
+      for fn,n in pairs(giris) do if n>=0.1*ust then Y.profil_sicak=Y.profil_sicak or {};Y.profil_sicak[fn]=true;f:write('I '..fn..' 1\n') end end
+      f:close()
+      if Y.profil_sicak then Y.profil=tur(' --profil '..q(d..'/sicak')) end
+    end
   end
   os.execute('rm -rf '..q(d))
 end
@@ -5955,8 +7907,13 @@ end
 Y.x64_ic_hizli=target=='x86_64' and os.getenv('YB_IC_HIZLI')~='0' and (instruction=='avx2' or instruction=='avx512' or instruction=='avx512bw')
 
 Y.x64_dilim={['seyrek_karma_indis_u8_i8_i32']=1,['seyrek_çift_indis_u8_i16_i32']=1,['yoğun_çift_u8_i16_i32']=1,['satır_topla_çıkar_i16']=1,['satır_topla_çıkar_i8_i16']=1,['satır_topla_çıkar_karma']=1,
-  ['satır_çarp_kırp_indis4_i8_i16_u8']=(instruction=='avx512bw') and 1 or nil,['indis4_u8']=1,['çarp_kırp_indis4_i16_u8']=1,['seyrek_blok_indis_u8_i8_i32']=1,['seyrek_blok_u8_i8_i32']=1,['çarp_kırp_i16_u8']=1,['kırp_çift_i32_u8']=1,
+  ['satır_çarp_kırp_indis4_i8_i16_u8']=(instruction=='avx2' or instruction=='avx512' or instruction=='avx512bw') and 1 or nil,['indis4_u8']=1,['çarp_kırp_indis4_i16_u8']=1,['seyrek_blok_indis_u8_i8_i32']=1,['seyrek_blok_u8_i8_i32']=1,['çarp_kırp_i16_u8']=1,['kırp_çift_i32_u8']=1,
   ['nokta_u8_i8_i32']=1,['yoğun_blok_u8_i8_i32']=1}
+
+Y.simd_stub=os.getenv('YB_SIMD_STUB')~='0'
+Y.x64_stub_dilim={['satır_topla_çıkar_karma']=1,['satır_topla_çıkar_i16']=1,['satır_topla_çıkar_i8_i16']=1,
+  ['satır_çarp_kırp_indis4_i8_i16_u8']=1,['çarp_kırp_indis4_i16_u8']=1,['seyrek_blok_indis_u8_i8_i32']=1,
+  ['seyrek_karma_indis_u8_i8_i32']=1}
 Y.x64_popcnt=target=='x86_64' and os.getenv('YB_POPCNT')~='0' and
              (instruction=='avx2' or instruction=='avx512' or instruction=='avx512bw')
 
@@ -6681,10 +8638,11 @@ local function include(file,contents,depth)
 end
 include(path,source,1)
 runtime_common=runtime_common..'\nsabit T_AVX_VNNI='..(Y.avx_vnni and '1' or '0')..';\n'
-runtime_common=runtime_common..'\nsabit T_ÖNPAKET_AVX2='..((target=='x86_64' and (instruction=='avx2' or (instruction=='auto' and not Y.avx512_auto))) and '1' or '0')..';\n'
-runtime_common=runtime_common..'\nsabit T_GRUP_AVX2='..((target=='x86_64' and instruction=='avx2') and '1' or '0')..';\n'
+local cfg_ins=os.getenv('YB_PGO_INS') or instruction
+runtime_common=runtime_common..'\nsabit T_ÖNPAKET_AVX2='..((target=='x86_64' and (cfg_ins=='avx2' or (cfg_ins=='auto' and not Y.avx512_auto))) and '1' or '0')..';\n'
+runtime_common=runtime_common..'\nsabit T_GRUP_AVX2='..((target=='x86_64' and cfg_ins=='avx2') and '1' or '0')..';\n'
 
-runtime_common=runtime_common..'\nsabit T_SATIR_AVX='..((target=='x86_64' and (instruction=='avx' or instruction=='auto')) and '1' or '0')..';\n'
+runtime_common=runtime_common..'\nsabit T_SATIR_AVX='..((target=='x86_64' and (cfg_ins=='avx' or cfg_ins=='auto')) and '1' or '0')..';\n'
 local runtime,last=lex(runtime_common..(windows and runtime_windows or runtime_mac),'<T çalışma zamanı>',true)
 for _,t in ipairs(runtime) do tokens[#tokens+1]=t end
 tokens[#tokens+1]={'<son>',last}
@@ -7781,9 +9739,11 @@ local function mark(l)
   if p and p[3]=='b' and p[2]==l and p[1]==#code-4 then
     patches[#patches]=nil;for i=1,4 do code[#code]=nil end
     for _,m in ipairs(pending_marks) do labels[m]=#code end;pending_at=#code
-  elseif p and p[3]=='rel32' and p[4]=='jmp' and p[2]==l and p[1]==#code-4 and code[#code-4]==string.char(0xe9) then
+  elseif p and p[3]=='rel32' and p[4]=='jmp' and p[2]==l and p[1]==#code-4 and code[#code-4]==0xe9 then
 
+    local eski=#code
     patches[#patches]=nil;for i=1,5 do code[#code]=nil end
+    for i=#Y.hizalar,1,-1 do if Y.hizalar[i][1]==eski then Y.hizalar[i][1]=#code else break end end
     for _,m in ipairs(pending_marks) do labels[m]=#code end;pending_at=#code
   end
   labels[l]=#code;pending_marks[#pending_marks+1]=l;dead_after=-1;x0_alias=nil;Y.son_isaret_konum=#code
@@ -7899,6 +9859,30 @@ local generate
 Y.args_push=function(e)
   if e.x64_hazir then return end
   for _,a in ipairs(e[3]) do generate(a);push() end
+end
+Y.simd_stubs={}; Y.simd_stub_order={}
+function Y.simd_stub_register(key,blob,frame_bytes)
+  local st=Y.simd_stubs[key]
+  if not st then
+    local lbl='__t_simd_'..key
+    st={key=key,lbl=lbl,blob=blob,frame=frame_bytes}
+    Y.simd_stubs[key]=st; Y.simd_stub_order[#Y.simd_stub_order+1]=st
+  else
+    assert(st.blob==blob and st.frame==frame_bytes,'simd stub mismatch: '..key)
+  end
+  return st.lbl
+end
+function Y.simd_call_arm(key,blob)
+  if not Y.simd_stub then
+    if Y.cekirdek_hiza>0 then local d=(-#code)%Y.cekirdek_hiza; for _=1,d//4 do u32(0xd503201f) end end
+    hex(blob);return
+  end
+  jump(Y.simd_stub_register(key,blob,0),false,true)
+end
+function Y.simd_call_x64(key,blob,e,frame_bytes)
+  if not Y.simd_stub then Y.args_push(e);hex(blob);return end
+  if not e.x64_hazir then hex('48 83 ec 10');Y.args_push(e) end
+  jump(Y.simd_stub_register(key,blob,frame_bytes),false,true)
 end
 local function fp_in(t,reg,source)
   if arm then u32((t=='f32' and 0x1e270000 or 0x9e670000) | (source<<5) | reg)
@@ -8483,30 +10467,41 @@ end
           Y.args_push(e)
           for r=#e[3]-1,0,-1 do pop(r) end
         end
-        local satir_karma_neon='ab 30 40 a9 ad 38 41 a9 5f 00 00 f1 6b 18 00 54 bf 01 00 f1 2b 18 00 54 df 01 00 f1 eb 17 00 54 6b 01 0d eb ab 17 00 54 8c 01 0e eb 6b 17 00 54 65 0c 0d 8b 86 0c 0e 8b 07 00 80 d2 5f 00 02 f1 cb 11 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad e8 03 03 aa e9 03 0d aa a9 03 00 b4 0a 85 40 f8 4a 05 07 8b 40 05 40 ad 10 86 60 4e 31 86 61 4e 40 05 41 ad 52 86 60 4e 73 86 61 4e 40 05 42 ad 94 86 60 4e b5 86 61 4e 40 05 43 ad d6 86 60 4e f7 86 61 4e 40 05 44 ad 18 87 60 4e 39 87 61 4e 40 05 45 ad 5a 87 60 4e 7b 87 61 4e 40 05 46 ad 9c 87 60 4e bd 87 61 4e 40 05 47 ad de 87 60 4e ff 87 61 4e 29 05 00 f1 a1 fc ff 54 e8 03 04 aa e9 03 0e aa a9 03 00 b4 0a 85 40 f8 4a 05 07 8b 40 05 40 ad 10 86 60 6e 31 86 61 6e 40 05 41 ad 52 86 60 6e 73 86 61 6e 40 05 42 ad 94 86 60 6e b5 86 61 6e 40 05 43 ad d6 86 60 6e f7 86 61 6e 40 05 44 ad 18 87 60 6e 39 87 61 6e 40 05 45 ad 5a 87 60 6e 7b 87 61 6e 40 05 46 ad 9c 87 60 6e bd 87 61 6e 40 05 47 ad de 87 60 6e ff 87 61 6e 29 05 00 f1 a1 fc ff 54 e8 03 05 aa e9 03 0b aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 40 05 42 ad 42 0d 43 ad 18 13 20 0e 39 13 20 4e 5a 13 21 0e 7b 13 21 4e 9c 13 22 0e bd 13 22 4e de 13 23 0e ff 13 23 4e 29 05 00 f1 e1 fc ff 54 e8 03 06 aa e9 03 0c aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 40 05 42 ad 42 0d 43 ad 18 33 20 0e 39 33 20 4e 5a 33 21 0e 7b 33 21 4e 9c 33 22 0e bd 33 22 4e de 33 23 0e ff 33 23 4e 29 05 00 f1 e1 fc ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 04 91 21 00 04 91 e7 00 02 91 42 00 02 d1 72 ff ff 17 c2 04 00 b4 2f 24 40 78 e8 03 03 aa e9 03 0d aa c9 00 00 b4 0a 85 40 f8 50 79 67 78 ef 01 10 0b 29 05 00 f1 81 ff ff 54 e8 03 04 aa e9 03 0e aa c9 00 00 b4 0a 85 40 f8 50 79 67 78 ef 01 10 4b 29 05 00 f1 81 ff ff 54 e8 03 05 aa e9 03 0b aa c9 00 00 b4 0a 85 40 f8 50 69 e7 38 ef 01 10 0b 29 05 00 f1 81 ff ff 54 e8 03 06 aa e9 03 0c aa c9 00 00 b4 0a 85 40 f8 50 69 e7 38 ef 01 10 4b 29 05 00 f1 81 ff ff 54 0f 24 00 78 e7 04 00 91 42 04 00 d1 db ff ff 17 00 00 80 d2 02 00 00 14 00 00 80 92'
-        if Y.cekirdek_hiza>0 then local d=(-#code)%Y.cekirdek_hiza; for _=1,d//4 do u32(0xd503201f) end end
-        hex(satir_karma_neon);return
+        local satir_karma_neon='ab 30 40 a9 ad 38 41 a9 5f 00 00 f1 eb 27 00 54 bf 01 00 f1 ab 27 00 54 df 01 00 f1 6b 27 00 54 6b 01 0d eb 2b 27 00 54 8c 01 0e eb eb 26 00 54 5f 00 02 f1 61 0f 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad 8d 03 00 b4 6a 84 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 86 60 4e 31 86 61 4e 52 86 62 4e 73 86 63 4e 94 86 64 4e b5 86 65 4e d6 86 66 4e f7 86 67 4e 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 18 87 60 4e 39 87 61 4e 5a 87 62 4e 7b 87 63 4e 9c 87 64 4e bd 87 65 4e de 87 66 4e ff 87 67 4e ad 05 00 f1 c1 fc ff 54 0b 03 00 b4 6a 84 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 18 13 24 0e 39 13 24 4e 5a 13 25 0e 7b 13 25 4e 9c 13 26 0e bd 13 26 4e de 13 27 0e ff 13 27 4e 6b 05 00 f1 41 fd ff 54 8e 03 00 b4 8a 84 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 86 60 6e 31 86 61 6e 52 86 62 6e 73 86 63 6e 94 86 64 6e b5 86 65 6e d6 86 66 6e f7 86 67 6e 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 18 87 60 6e 39 87 61 6e 5a 87 62 6e 7b 87 63 6e 9c 87 64 6e bd 87 65 6e de 87 66 6e ff 87 67 6e ce 05 00 f1 c1 fc ff 54 0c 03 00 b4 8a 84 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 18 33 24 0e 39 33 24 4e 5a 33 25 0e 7b 33 25 4e 9c 33 26 0e bd 33 26 4e de 33 27 0e ff 33 27 4e 8c 05 00 f1 41 fd ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 80 d2 bc 00 00 14 65 0c 0d 8b 86 0c 0e 8b 07 00 80 d2 5f 00 02 f1 cb 11 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad e8 03 03 aa e9 03 0d aa a9 03 00 b4 0a 85 40 f8 4a 05 07 8b 40 05 40 ad 10 86 60 4e 31 86 61 4e 40 05 41 ad 52 86 60 4e 73 86 61 4e 40 05 42 ad 94 86 60 4e b5 86 61 4e 40 05 43 ad d6 86 60 4e f7 86 61 4e 40 05 44 ad 18 87 60 4e 39 87 61 4e 40 05 45 ad 5a 87 60 4e 7b 87 61 4e 40 05 46 ad 9c 87 60 4e bd 87 61 4e 40 05 47 ad de 87 60 4e ff 87 61 4e 29 05 00 f1 a1 fc ff 54 e8 03 04 aa e9 03 0e aa a9 03 00 b4 0a 85 40 f8 4a 05 07 8b 40 05 40 ad 10 86 60 6e 31 86 61 6e 40 05 41 ad 52 86 60 6e 73 86 61 6e 40 05 42 ad 94 86 60 6e b5 86 61 6e 40 05 43 ad d6 86 60 6e f7 86 61 6e 40 05 44 ad 18 87 60 6e 39 87 61 6e 40 05 45 ad 5a 87 60 6e 7b 87 61 6e 40 05 46 ad 9c 87 60 6e bd 87 61 6e 40 05 47 ad de 87 60 6e ff 87 61 6e 29 05 00 f1 a1 fc ff 54 e8 03 05 aa e9 03 0b aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 40 05 42 ad 42 0d 43 ad 18 13 20 0e 39 13 20 4e 5a 13 21 0e 7b 13 21 4e 9c 13 22 0e bd 13 22 4e de 13 23 0e ff 13 23 4e 29 05 00 f1 e1 fc ff 54 e8 03 06 aa e9 03 0c aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 40 05 42 ad 42 0d 43 ad 18 33 20 0e 39 33 20 4e 5a 33 21 0e 7b 33 21 4e 9c 33 22 0e bd 33 22 4e de 33 23 0e ff 33 23 4e 29 05 00 f1 e1 fc ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 04 91 21 00 04 91 e7 00 02 91 42 00 02 d1 72 ff ff 17 c2 04 00 b4 2f 24 40 78 e8 03 03 aa e9 03 0d aa c9 00 00 b4 0a 85 40 f8 50 79 67 78 ef 01 10 0b 29 05 00 f1 81 ff ff 54 e8 03 04 aa e9 03 0e aa c9 00 00 b4 0a 85 40 f8 50 79 67 78 ef 01 10 4b 29 05 00 f1 81 ff ff 54 e8 03 05 aa e9 03 0b aa c9 00 00 b4 0a 85 40 f8 50 69 e7 38 ef 01 10 0b 29 05 00 f1 81 ff ff 54 e8 03 06 aa e9 03 0c aa c9 00 00 b4 0a 85 40 f8 50 69 e7 38 ef 01 10 4b 29 05 00 f1 81 ff ff 54 0f 24 00 78 e7 04 00 91 42 04 00 d1 db ff ff 17 00 00 80 d2 02 00 00 14 00 00 80 92'
+        if linux then satir_karma_neon='ab 30 40 a9 ad 38 41 a9 5f 00 00 f1 2b 2b 00 54 bf 01 00 f1 eb 2a 00 54 df 01 00 f1 ab 2a 00 54 6b 01 0d eb 6b 2a 00 54 8c 01 0e eb 2b 2a 00 54 5f 00 02 f1 a1 12 00 54 7f 09 00 f1 eb 00 00 54 69 0c 0d 8b 2a 3d 40 a9 40 01 80 f9 40 21 80 f9 e0 01 80 f9 e0 21 80 f9 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad 8d 03 00 b4 6a 84 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 86 60 4e 31 86 61 4e 52 86 62 4e 73 86 63 4e 94 86 64 4e b5 86 65 4e d6 86 66 4e f7 86 67 4e 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 18 87 60 4e 39 87 61 4e 5a 87 62 4e 7b 87 63 4e 9c 87 64 4e bd 87 65 4e de 87 66 4e ff 87 67 4e ad 05 00 f1 c1 fc ff 54 ab 03 00 b4 6a 84 40 f8 7f 11 00 f1 8d 00 00 54 6f 0c 40 f9 e0 01 80 f9 e0 21 80 f9 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 18 13 24 0e 39 13 24 4e 5a 13 25 0e 7b 13 25 4e 9c 13 26 0e bd 13 26 4e de 13 27 0e ff 13 27 4e 6b 05 00 f1 a1 fc ff 54 9f 09 00 f1 eb 00 00 54 89 0c 0e 8b 2a 3d 40 a9 40 01 80 f9 40 21 80 f9 e0 01 80 f9 e0 21 80 f9 8e 03 00 b4 8a 84 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 86 60 6e 31 86 61 6e 52 86 62 6e 73 86 63 6e 94 86 64 6e b5 86 65 6e d6 86 66 6e f7 86 67 6e 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 18 87 60 6e 39 87 61 6e 5a 87 62 6e 7b 87 63 6e 9c 87 64 6e bd 87 65 6e de 87 66 6e ff 87 67 6e ce 05 00 f1 c1 fc ff 54 ac 03 00 b4 8a 84 40 f8 9f 11 00 f1 8d 00 00 54 8f 0c 40 f9 e0 01 80 f9 e0 21 80 f9 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 18 33 24 0e 39 33 24 4e 5a 33 25 0e 7b 33 25 4e 9c 33 26 0e bd 33 26 4e de 33 27 0e ff 33 27 4e 8c 05 00 f1 a1 fc ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 80 d2 bc 00 00 14 65 0c 0d 8b 86 0c 0e 8b 07 00 80 d2 5f 00 02 f1 cb 11 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad e8 03 03 aa e9 03 0d aa a9 03 00 b4 0a 85 40 f8 4a 05 07 8b 40 05 40 ad 10 86 60 4e 31 86 61 4e 40 05 41 ad 52 86 60 4e 73 86 61 4e 40 05 42 ad 94 86 60 4e b5 86 61 4e 40 05 43 ad d6 86 60 4e f7 86 61 4e 40 05 44 ad 18 87 60 4e 39 87 61 4e 40 05 45 ad 5a 87 60 4e 7b 87 61 4e 40 05 46 ad 9c 87 60 4e bd 87 61 4e 40 05 47 ad de 87 60 4e ff 87 61 4e 29 05 00 f1 a1 fc ff 54 e8 03 04 aa e9 03 0e aa a9 03 00 b4 0a 85 40 f8 4a 05 07 8b 40 05 40 ad 10 86 60 6e 31 86 61 6e 40 05 41 ad 52 86 60 6e 73 86 61 6e 40 05 42 ad 94 86 60 6e b5 86 61 6e 40 05 43 ad d6 86 60 6e f7 86 61 6e 40 05 44 ad 18 87 60 6e 39 87 61 6e 40 05 45 ad 5a 87 60 6e 7b 87 61 6e 40 05 46 ad 9c 87 60 6e bd 87 61 6e 40 05 47 ad de 87 60 6e ff 87 61 6e 29 05 00 f1 a1 fc ff 54 e8 03 05 aa e9 03 0b aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 40 05 42 ad 42 0d 43 ad 18 13 20 0e 39 13 20 4e 5a 13 21 0e 7b 13 21 4e 9c 13 22 0e bd 13 22 4e de 13 23 0e ff 13 23 4e 29 05 00 f1 e1 fc ff 54 e8 03 06 aa e9 03 0c aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 40 05 42 ad 42 0d 43 ad 18 33 20 0e 39 33 20 4e 5a 33 21 0e 7b 33 21 4e 9c 33 22 0e bd 33 22 4e de 33 23 0e ff 33 23 4e 29 05 00 f1 e1 fc ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 04 91 21 00 04 91 e7 00 02 91 42 00 02 d1 72 ff ff 17 c2 04 00 b4 2f 24 40 78 e8 03 03 aa e9 03 0d aa c9 00 00 b4 0a 85 40 f8 50 79 67 78 ef 01 10 0b 29 05 00 f1 81 ff ff 54 e8 03 04 aa e9 03 0e aa c9 00 00 b4 0a 85 40 f8 50 79 67 78 ef 01 10 4b 29 05 00 f1 81 ff ff 54 e8 03 05 aa e9 03 0b aa c9 00 00 b4 0a 85 40 f8 50 69 e7 38 ef 01 10 0b 29 05 00 f1 81 ff ff 54 e8 03 06 aa e9 03 0c aa c9 00 00 b4 0a 85 40 f8 50 69 e7 38 ef 01 10 4b 29 05 00 f1 81 ff ff 54 0f 24 00 78 e7 04 00 91 42 04 00 d1 db ff ff 17 00 00 80 d2 02 00 00 14 00 00 80 92' end
+        Y.simd_call_arm('satir_karma_neon',satir_karma_neon);return
       end
       local wide_done
       if not arm and (instruction=='avx512bw' or (instruction=='auto' and Y.avx512_auto)) then
-        local satir_karma_avx512bw='4c 8b 04 24 48 8b 54 24 30 48 85 d2 0f 8c 45 06 00 00 4d 8b 48 10 4d 85 c9 0f 8c 38 06 00 00 4d 8b 50 18 4d 85 d2 0f 8c 2b 06 00 00 49 8b 00 4c 29 c8 0f 8c 1f 06 00 00 49 8b 48 08 4c 29 d1 0f 8c 12 06 00 00 4c 89 0c 24 4c 89 54 24 08 48 89 44 24 28 48 89 4c 24 48 4c 8b 44 24 20 4f 8d 04 c8 4c 89 44 24 18 4c 8b 44 24 10 4f 8d 04 d0 4c 89 44 24 38 48 8b 44 24 50 48 8b 4c 24 40 45 31 db 48 81 fa 00 01 00 00 0f 8c 93 02 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 e1 ff 48 6f 61 04 62 e1 ff 48 6f 69 05 62 e1 ff 48 6f 71 06 62 e1 ff 48 6f 79 07 4c 8b 44 24 20 4c 8b 0c 24 4d 85 c9 74 47 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 62 c1 6d 40 fd 52 02 62 c1 65 40 fd 5a 03 62 c1 5d 40 fd 62 04 62 c1 55 40 fd 6a 05 62 c1 4d 40 fd 72 06 62 c1 45 40 fd 7a 07 49 83 c0 08 49 ff c9 75 b9 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 47 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 62 c1 5d 40 f9 62 04 62 c1 55 40 f9 6a 05 62 c1 4d 40 f9 72 06 62 c1 45 40 f9 7a 07 49 83 c0 08 49 ff c9 75 b9 4c 8b 44 24 18 4c 8b 4c 24 28 4d 85 c9 0f 84 9a 00 00 00 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 fd e0 62 81 55 40 fd e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 fd f0 62 81 45 40 fd f9 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 49 83 c0 08 49 ff c9 0f 85 66 ff ff ff 4c 8b 44 24 38 4c 8b 4c 24 48 4d 85 c9 0f 84 9a 00 00 00 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 f9 e0 62 81 55 40 f9 e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 f9 f0 62 81 45 40 f9 f9 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 49 83 c0 08 49 ff c9 0f 85 66 ff ff ff 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 62 e1 ff 48 7f 60 04 62 e1 ff 48 7f 68 05 62 e1 ff 48 7f 70 06 62 e1 ff 48 7f 78 07 48 05 00 02 00 00 48 81 c1 00 02 00 00 49 81 c3 00 01 00 00 48 81 ea 00 01 00 00 e9 60 fd ff ff 48 81 fa 80 00 00 00 0f 8c 6b 01 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 4c 8b 44 24 20 4c 8b 0c 24 4d 85 c9 74 2b 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 62 c1 6d 40 fd 52 02 62 c1 65 40 fd 5a 03 49 83 c0 08 49 ff c9 75 d5 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 2b 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 49 83 c0 08 49 ff c9 75 d5 4c 8b 44 24 18 4c 8b 4c 24 28 4d 85 c9 74 42 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 49 83 c0 08 49 ff c9 75 be 4c 8b 44 24 38 4c 8b 4c 24 48 4d 85 c9 74 42 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 49 83 c0 08 49 ff c9 75 be 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 88 fe ff ff 48 83 fa 40 0f 8c f9 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 4c 8b 44 24 20 4c 8b 0c 24 4d 85 c9 74 1d 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 49 83 c0 08 49 ff c9 75 e3 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 1d 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 49 83 c0 08 49 ff c9 75 e3 4c 8b 44 24 18 4c 8b 4c 24 28 4d 85 c9 74 28 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 49 83 c0 08 49 ff c9 75 d8 4c 8b 44 24 38 4c 8b 4c 24 48 4d 85 c9 74 28 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 49 83 c0 08 49 ff c9 75 d8 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 fd fe ff ff 48 85 d2 0f 84 ae 00 00 00 48 89 54 24 30 44 0f b7 09 4c 8b 44 24 20 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 54 24 08 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 18 4c 8b 54 24 28 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 38 4c 8b 54 24 48 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 30 0f 85 57 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 60'
-        if instruction=='avx512bw' then Y.args_push(e);hex(satir_karma_avx512bw);return end
+        local satir_karma_avx512bw='4c 8b 04 24 48 8b 54 24 30 48 85 d2 0f 8c 35 08 00 00 4d 8b 48 10 4d 85 c9 0f 8c 28 08 00 00 4d 8b 50 18 4d 85 d2 0f 8c 1b 08 00 00 49 8b 00 4c 29 c8 0f 8c 0f 08 00 00 49 8b 48 08 4c 29 d1 0f 8c 02 08 00 00 48 81 fa 80 00 00 00 0f 85 e3 01 00 00 49 89 c3 48 89 ca 4c 89 54 24 08 48 8b 44 24 50 48 8b 4c 24 40 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 4c 8b 44 24 20 4d 85 c9 74 27 4d 8b 10 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 62 c1 6d 40 fd 52 02 62 c1 65 40 fd 5a 03 49 83 c0 08 49 ff c9 75 d9 49 83 eb 04 7e 4a 4d 8b 10 49 8b 48 20 0f 18 09 0f 18 49 40 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 49 83 c0 08 49 ff cb 75 b6 49 83 c3 04 74 3f 4d 8b 10 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 49 83 c0 08 49 ff cb 75 c1 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 27 4d 8b 10 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 49 83 c0 08 49 ff c9 75 d9 48 83 ea 04 7e 4a 4d 8b 10 49 8b 48 20 0f 18 09 0f 18 49 40 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 49 83 c0 08 48 ff ca 75 b6 48 83 c2 04 74 3f 4d 8b 10 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 49 83 c0 08 48 ff ca 75 c1 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 31 c0 e9 19 06 00 00 4c 89 0c 24 4c 89 54 24 08 48 89 44 24 28 48 89 4c 24 48 4c 8b 44 24 20 4f 8d 04 c8 4c 89 44 24 18 4c 8b 44 24 10 4f 8d 04 d0 4c 89 44 24 38 48 8b 44 24 50 48 8b 4c 24 40 45 31 db 48 81 fa 00 01 00 00 0f 8c 93 02 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 e1 ff 48 6f 61 04 62 e1 ff 48 6f 69 05 62 e1 ff 48 6f 71 06 62 e1 ff 48 6f 79 07 4c 8b 44 24 20 4c 8b 0c 24 4d 85 c9 74 47 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 62 c1 6d 40 fd 52 02 62 c1 65 40 fd 5a 03 62 c1 5d 40 fd 62 04 62 c1 55 40 fd 6a 05 62 c1 4d 40 fd 72 06 62 c1 45 40 fd 7a 07 49 83 c0 08 49 ff c9 75 b9 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 47 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 62 c1 5d 40 f9 62 04 62 c1 55 40 f9 6a 05 62 c1 4d 40 f9 72 06 62 c1 45 40 f9 7a 07 49 83 c0 08 49 ff c9 75 b9 4c 8b 44 24 18 4c 8b 4c 24 28 4d 85 c9 0f 84 9a 00 00 00 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 fd e0 62 81 55 40 fd e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 fd f0 62 81 45 40 fd f9 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 49 83 c0 08 49 ff c9 0f 85 66 ff ff ff 4c 8b 44 24 38 4c 8b 4c 24 48 4d 85 c9 0f 84 9a 00 00 00 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 f9 e0 62 81 55 40 f9 e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 f9 f0 62 81 45 40 f9 f9 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 49 83 c0 08 49 ff c9 0f 85 66 ff ff ff 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 62 e1 ff 48 7f 60 04 62 e1 ff 48 7f 68 05 62 e1 ff 48 7f 70 06 62 e1 ff 48 7f 78 07 48 05 00 02 00 00 48 81 c1 00 02 00 00 49 81 c3 00 01 00 00 48 81 ea 00 01 00 00 e9 60 fd ff ff 48 81 fa 80 00 00 00 0f 8c 6b 01 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 4c 8b 44 24 20 4c 8b 0c 24 4d 85 c9 74 2b 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 62 c1 6d 40 fd 52 02 62 c1 65 40 fd 5a 03 49 83 c0 08 49 ff c9 75 d5 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 2b 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 49 83 c0 08 49 ff c9 75 d5 4c 8b 44 24 18 4c 8b 4c 24 28 4d 85 c9 74 42 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 49 83 c0 08 49 ff c9 75 be 4c 8b 44 24 38 4c 8b 4c 24 48 4d 85 c9 74 42 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 49 83 c0 08 49 ff c9 75 be 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 88 fe ff ff 48 83 fa 40 0f 8c f9 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 4c 8b 44 24 20 4c 8b 0c 24 4d 85 c9 74 1d 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 49 83 c0 08 49 ff c9 75 e3 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 1d 4d 8b 10 4f 8d 14 5a 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 49 83 c0 08 49 ff c9 75 e3 4c 8b 44 24 18 4c 8b 4c 24 28 4d 85 c9 74 28 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 49 83 c0 08 49 ff c9 75 d8 4c 8b 44 24 38 4c 8b 4c 24 48 4d 85 c9 74 28 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 49 83 c0 08 49 ff c9 75 d8 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 fd fe ff ff 48 85 d2 0f 84 ae 00 00 00 48 89 54 24 30 44 0f b7 09 4c 8b 44 24 20 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 54 24 08 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 18 4c 8b 54 24 28 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 38 4c 8b 54 24 48 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 30 0f 85 57 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 60'
+        if instruction=='avx512bw' then Y.simd_call_x64('satir_karma_avx512bw',satir_karma_avx512bw,e,96);return end
         local fallback=label();wide_done=label()
         H.x64_cpu_dal(16,fallback)
-        Y.args_push(e)
-        hex(satir_karma_avx512bw);jump(wide_done);mark(fallback)
+        Y.simd_call_x64('satir_karma_avx512bw',satir_karma_avx512bw,e,96);jump(wide_done);mark(fallback)
       end
       if not arm and instruction=='auto' then
-        local fallback,done=label(),label()
+        local fallback,fallback2,done=label(),label(),label()
         H.x64_cpu_dal(4,fallback)
         instruction='avx2';generate(e);instruction='auto';jump(done);mark(fallback)
-        generate({'call','__t_satırlar_karma_düz',e[3],type='i64'});mark(done)
+        H.x64_cpu_dal(2,fallback2)
+        instruction='avx';generate(e);instruction='auto';jump(done);mark(fallback2)
+        instruction='sse2';generate(e);instruction='auto';mark(done)
         if wide_done then mark(wide_done) end;return
       end
       if not arm and (instruction=='avx2' or instruction=='avx512') then
-        Y.args_push(e)
-        local satir_karma_avx2='4c 8b 04 24 48 8b 54 24 30 48 85 d2 0f 8c b9 03 00 00 4d 8b 48 10 4d 85 c9 0f 8c ac 03 00 00 4d 8b 50 18 4d 85 d2 0f 8c 9f 03 00 00 49 8b 00 4c 29 c8 0f 8c 93 03 00 00 49 8b 48 08 4c 29 d1 0f 8c 86 03 00 00 4c 89 0c 24 4c 89 54 24 08 48 89 44 24 28 48 89 4c 24 48 4c 8b 44 24 20 4f 8d 04 c8 4c 89 44 24 18 4c 8b 44 24 10 4f 8d 04 d0 4c 89 44 24 38 48 8b 44 24 50 48 8b 4c 24 40 45 31 db 48 81 fa 80 00 00 00 0f 8c 82 02 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 81 fa 80 00 00 00 0f 8c 3f 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 60 4c 8b 4c 24 40 4d 85 c9 74 4b 4d 8b 10 4f 8d 14 5a c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 c4 c1 5d fd a2 80 00 00 00 c4 c1 55 fd aa a0 00 00 00 c4 c1 4d fd b2 c0 00 00 00 c4 c1 45 fd ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b5 4c 8b 44 24 50 4c 8b 4c 24 48 4d 85 c9 74 4b 4d 8b 10 4f 8d 14 5a c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c4 c1 5d f9 a2 80 00 00 00 c4 c1 55 f9 aa a0 00 00 00 c4 c1 4d f9 b2 c0 00 00 00 c4 c1 45 f9 ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b5 4c 8b 44 24 58 4c 8b 4c 24 68 4d 85 c9 74 6e 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 92 4c 8b 44 24 78 4c 8b 8c 24 88 00 00 00 4d 85 c9 74 76 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 8a c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 b4 fd ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 48 85 d2 0f 84 ae 00 00 00 48 89 54 24 30 44 0f b7 09 4c 8b 44 24 20 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 54 24 08 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 18 4c 8b 54 24 28 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 38 4c 8b 54 24 48 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 30 0f 85 57 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 60'
-        hex(satir_karma_avx2);if wide_done then mark(wide_done) end;return
+        local satir_karma_avx2='4c 8b 04 24 48 8b 54 24 30 48 85 d2 0f 8c ea 06 00 00 4d 8b 48 10 4d 85 c9 0f 8c dd 06 00 00 4d 8b 50 18 4d 85 d2 0f 8c d0 06 00 00 49 8b 00 4c 29 c8 0f 8c c4 06 00 00 49 8b 48 08 4c 29 d1 0f 8c b7 06 00 00 48 81 fa 80 00 00 00 0f 85 24 03 00 00 48 89 44 24 28 48 89 4c 24 48 4c 89 54 24 08 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 8b 84 24 90 00 00 00 48 8b 8c 24 80 00 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 60 4d 85 c9 74 47 4d 8b 10 c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 c4 c1 5d fd a2 80 00 00 00 c4 c1 55 fd aa a0 00 00 00 c4 c1 4d fd b2 c0 00 00 00 c4 c1 45 fd ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b9 4c 8b 4c 24 68 49 83 e9 04 7e 68 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 49 83 c0 08 49 ff c9 75 98 49 83 c1 04 74 5b 4d 8b 10 c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 49 83 c0 08 49 ff c9 75 a5 4c 8b 44 24 50 4c 8b 4c 24 48 4d 85 c9 74 47 4d 8b 10 c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c4 c1 5d f9 a2 80 00 00 00 c4 c1 55 f9 aa a0 00 00 00 c4 c1 4d f9 b2 c0 00 00 00 c4 c1 45 f9 ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b9 4c 8b 8c 24 88 00 00 00 49 83 e9 04 7e 70 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 49 83 c0 08 49 ff c9 75 90 49 83 c1 04 74 63 4d 8b 10 c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 49 83 c0 08 49 ff c9 75 9d c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 31 c0 e9 8d 03 00 00 4c 89 0c 24 4c 89 54 24 08 48 89 44 24 28 48 89 4c 24 48 4c 8b 44 24 20 4f 8d 04 c8 4c 89 44 24 18 4c 8b 44 24 10 4f 8d 04 d0 4c 89 44 24 38 48 8b 44 24 50 48 8b 4c 24 40 45 31 db 48 81 fa 80 00 00 00 0f 8c 82 02 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 81 fa 80 00 00 00 0f 8c 3f 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 60 4c 8b 4c 24 40 4d 85 c9 74 4b 4d 8b 10 4f 8d 14 5a c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 c4 c1 5d fd a2 80 00 00 00 c4 c1 55 fd aa a0 00 00 00 c4 c1 4d fd b2 c0 00 00 00 c4 c1 45 fd ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b5 4c 8b 44 24 50 4c 8b 4c 24 48 4d 85 c9 74 4b 4d 8b 10 4f 8d 14 5a c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c4 c1 5d f9 a2 80 00 00 00 c4 c1 55 f9 aa a0 00 00 00 c4 c1 4d f9 b2 c0 00 00 00 c4 c1 45 f9 ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b5 4c 8b 44 24 58 4c 8b 4c 24 68 4d 85 c9 74 6e 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 92 4c 8b 44 24 78 4c 8b 8c 24 88 00 00 00 4d 85 c9 74 76 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 8a c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 b4 fd ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 48 85 d2 0f 84 ae 00 00 00 48 89 54 24 30 44 0f b7 09 4c 8b 44 24 20 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 54 24 08 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 18 4c 8b 54 24 28 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 38 4c 8b 54 24 48 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 30 0f 85 57 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 60'
+        if not windows then satir_karma_avx2='4c 8b 04 24 48 8b 54 24 30 48 85 d2 0f 8c 71 06 00 00 4d 8b 48 10 4d 85 c9 0f 8c 64 06 00 00 4d 8b 50 18 4d 85 d2 0f 8c 57 06 00 00 49 8b 00 4c 29 c8 0f 8c 4b 06 00 00 49 8b 48 08 4c 29 d1 0f 8c 3e 06 00 00 48 81 fa 80 00 00 00 0f 85 e5 02 00 00 48 89 44 24 28 48 89 4c 24 48 4c 89 54 24 08 48 8b 44 24 50 48 8b 4c 24 40 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 20 4d 85 c9 74 47 4d 8b 10 c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 c4 c1 5d fd a2 80 00 00 00 c4 c1 55 fd aa a0 00 00 00 c4 c1 4d fd b2 c0 00 00 00 c4 c1 45 fd ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b9 4c 8b 4c 24 28 49 83 e9 04 7e 68 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 49 83 c0 08 49 ff c9 75 98 49 83 c1 04 74 5b 4d 8b 10 c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 49 83 c0 08 49 ff c9 75 a5 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 47 4d 8b 10 c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c4 c1 5d f9 a2 80 00 00 00 c4 c1 55 f9 aa a0 00 00 00 c4 c1 4d f9 b2 c0 00 00 00 c4 c1 45 f9 ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b9 4c 8b 4c 24 48 49 83 e9 04 7e 70 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 49 83 c0 08 49 ff c9 75 90 49 83 c1 04 74 63 4d 8b 10 c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 49 83 c0 08 49 ff c9 75 9d c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 31 c0 e9 53 03 00 00 4c 89 0c 24 4c 89 54 24 08 48 89 44 24 28 48 89 4c 24 48 4c 8b 44 24 20 4f 8d 04 c8 4c 89 44 24 18 4c 8b 44 24 10 4f 8d 04 d0 4c 89 44 24 38 48 8b 44 24 50 48 8b 4c 24 40 45 31 db 48 81 fa 80 00 00 00 0f 8c 48 02 00 00 48 81 fa 80 00 00 00 0f 8c 3b 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 20 4c 8b 0c 24 4d 85 c9 74 4b 4d 8b 10 4f 8d 14 5a c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 c4 c1 5d fd a2 80 00 00 00 c4 c1 55 fd aa a0 00 00 00 c4 c1 4d fd b2 c0 00 00 00 c4 c1 45 fd ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b5 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 4b 4d 8b 10 4f 8d 14 5a c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c4 c1 5d f9 a2 80 00 00 00 c4 c1 55 f9 aa a0 00 00 00 c4 c1 4d f9 b2 c0 00 00 00 c4 c1 45 f9 ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b5 4c 8b 44 24 18 4c 8b 4c 24 28 4d 85 c9 74 6e 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 92 4c 8b 44 24 38 4c 8b 4c 24 48 4d 85 c9 74 76 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 8a c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 b8 fd ff ff 48 85 d2 0f 84 ae 00 00 00 48 89 54 24 30 44 0f b7 09 4c 8b 44 24 20 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 54 24 08 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 18 4c 8b 54 24 28 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 38 4c 8b 54 24 48 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 30 0f 85 57 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 60' end
+        Y.simd_call_x64('satir_karma_avx2',satir_karma_avx2,e,96);if wide_done then mark(wide_done) end;return
+      end
+      if not arm and instruction=='avx' then
+        local satir_karma_avx='4c 8b 04 24 48 8b 54 24 30 48 85 d2 0f 8c 67 03 00 00 4d 8b 48 10 4d 85 c9 0f 8c 5a 03 00 00 4d 8b 50 18 4d 85 d2 0f 8c 4d 03 00 00 49 8b 00 4c 29 c8 0f 8c 41 03 00 00 49 8b 48 08 4c 29 d1 0f 8c 34 03 00 00 4c 89 0c 24 4c 89 54 24 08 48 89 44 24 28 48 89 4c 24 48 4c 8b 44 24 20 4f 8d 04 c8 4c 89 44 24 18 4c 8b 44 24 10 4f 8d 04 d0 4c 89 44 24 38 48 8b 44 24 50 48 8b 4c 24 40 45 31 db 48 83 fa 40 0f 8c 33 02 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 83 fa 40 0f 8c f3 01 00 00 c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c5 fa 6f 61 40 c5 fa 6f 69 50 c5 fa 6f 71 60 c5 fa 6f 79 70 4c 8b 44 24 60 4c 8b 4c 24 40 4d 85 c9 74 3f 4d 8b 10 4f 8d 14 5a c4 c1 79 fd 02 c4 c1 71 fd 4a 10 c4 c1 69 fd 52 20 c4 c1 61 fd 5a 30 c4 c1 59 fd 62 40 c4 c1 51 fd 6a 50 c4 c1 49 fd 72 60 c4 c1 41 fd 7a 70 49 83 c0 08 49 ff c9 75 c1 4c 8b 44 24 50 4c 8b 4c 24 48 4d 85 c9 74 3f 4d 8b 10 4f 8d 14 5a c4 c1 79 f9 02 c4 c1 71 f9 4a 10 c4 c1 69 f9 52 20 c4 c1 61 f9 5a 30 c4 c1 59 f9 62 40 c4 c1 51 f9 6a 50 c4 c1 49 f9 72 60 c4 c1 41 f9 7a 70 49 83 c0 08 49 ff c9 75 c1 4c 8b 44 24 58 4c 8b 4c 24 68 4d 85 c9 74 63 4d 8b 10 4d 01 da c4 42 79 20 02 c4 42 79 20 4a 08 c5 b9 fd c0 c5 b1 fd c9 c4 42 79 20 42 10 c4 42 79 20 4a 18 c5 b9 fd d2 c5 b1 fd db c4 42 79 20 42 20 c4 42 79 20 4a 28 c5 b9 fd e4 c5 b1 fd ed c4 42 79 20 42 30 c4 42 79 20 4a 38 c5 b9 fd f6 c5 b1 fd ff 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 9d 4c 8b 44 24 78 4c 8b 8c 24 88 00 00 00 4d 85 c9 74 6b 4d 8b 10 4d 01 da c4 42 79 20 02 c4 42 79 20 4a 08 c4 c1 79 f9 c0 c4 c1 71 f9 c9 c4 42 79 20 42 10 c4 42 79 20 4a 18 c4 c1 69 f9 d0 c4 c1 61 f9 d9 c4 42 79 20 42 20 c4 42 79 20 4a 28 c4 c1 59 f9 e0 c4 c1 51 f9 e9 c4 42 79 20 42 30 c4 42 79 20 4a 38 c4 c1 49 f9 f0 c4 c1 41 f9 f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 95 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 c5 fa 7f 60 40 c5 fa 7f 68 50 c5 fa 7f 70 60 c5 fa 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 03 fe ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 48 85 d2 0f 84 ae 00 00 00 48 89 54 24 30 44 0f b7 09 4c 8b 44 24 20 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 54 24 08 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 18 4c 8b 54 24 28 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 38 4c 8b 54 24 48 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 30 0f 85 57 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 60'
+        if not windows then satir_karma_avx='4c 8b 04 24 48 8b 54 24 30 48 85 d2 0f 8c 2d 03 00 00 4d 8b 48 10 4d 85 c9 0f 8c 20 03 00 00 4d 8b 50 18 4d 85 d2 0f 8c 13 03 00 00 49 8b 00 4c 29 c8 0f 8c 07 03 00 00 49 8b 48 08 4c 29 d1 0f 8c fa 02 00 00 4c 89 0c 24 4c 89 54 24 08 48 89 44 24 28 48 89 4c 24 48 4c 8b 44 24 20 4f 8d 04 c8 4c 89 44 24 18 4c 8b 44 24 10 4f 8d 04 d0 4c 89 44 24 38 48 8b 44 24 50 48 8b 4c 24 40 45 31 db 48 83 fa 40 0f 8c f9 01 00 00 48 83 fa 40 0f 8c ef 01 00 00 c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c5 fa 6f 61 40 c5 fa 6f 69 50 c5 fa 6f 71 60 c5 fa 6f 79 70 4c 8b 44 24 20 4c 8b 0c 24 4d 85 c9 74 3f 4d 8b 10 4f 8d 14 5a c4 c1 79 fd 02 c4 c1 71 fd 4a 10 c4 c1 69 fd 52 20 c4 c1 61 fd 5a 30 c4 c1 59 fd 62 40 c4 c1 51 fd 6a 50 c4 c1 49 fd 72 60 c4 c1 41 fd 7a 70 49 83 c0 08 49 ff c9 75 c1 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 3f 4d 8b 10 4f 8d 14 5a c4 c1 79 f9 02 c4 c1 71 f9 4a 10 c4 c1 69 f9 52 20 c4 c1 61 f9 5a 30 c4 c1 59 f9 62 40 c4 c1 51 f9 6a 50 c4 c1 49 f9 72 60 c4 c1 41 f9 7a 70 49 83 c0 08 49 ff c9 75 c1 4c 8b 44 24 18 4c 8b 4c 24 28 4d 85 c9 74 63 4d 8b 10 4d 01 da c4 42 79 20 02 c4 42 79 20 4a 08 c5 b9 fd c0 c5 b1 fd c9 c4 42 79 20 42 10 c4 42 79 20 4a 18 c5 b9 fd d2 c5 b1 fd db c4 42 79 20 42 20 c4 42 79 20 4a 28 c5 b9 fd e4 c5 b1 fd ed c4 42 79 20 42 30 c4 42 79 20 4a 38 c5 b9 fd f6 c5 b1 fd ff 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 9d 4c 8b 44 24 38 4c 8b 4c 24 48 4d 85 c9 74 6b 4d 8b 10 4d 01 da c4 42 79 20 02 c4 42 79 20 4a 08 c4 c1 79 f9 c0 c4 c1 71 f9 c9 c4 42 79 20 42 10 c4 42 79 20 4a 18 c4 c1 69 f9 d0 c4 c1 61 f9 d9 c4 42 79 20 42 20 c4 42 79 20 4a 28 c4 c1 59 f9 e0 c4 c1 51 f9 e9 c4 42 79 20 42 30 c4 42 79 20 4a 38 c4 c1 49 f9 f0 c4 c1 41 f9 f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 95 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 c5 fa 7f 60 40 c5 fa 7f 68 50 c5 fa 7f 70 60 c5 fa 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 07 fe ff ff 48 85 d2 0f 84 ae 00 00 00 48 89 54 24 30 44 0f b7 09 4c 8b 44 24 20 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 54 24 08 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 18 4c 8b 54 24 28 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 38 4c 8b 54 24 48 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 30 0f 85 57 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 60' end
+        Y.simd_call_x64('satir_karma_avx',satir_karma_avx,e,96);return
+      end
+      if not arm and instruction=='sse2' then
+        local satir_karma_sse2='4c 8b 04 24 48 8b 54 24 30 48 85 d2 0f 8c 7b 04 00 00 4d 8b 48 10 4d 85 c9 0f 8c 6e 04 00 00 4d 8b 50 18 4d 85 d2 0f 8c 61 04 00 00 49 8b 00 4c 29 c8 0f 8c 55 04 00 00 49 8b 48 08 4c 29 d1 0f 8c 48 04 00 00 4c 89 0c 24 4c 89 54 24 08 48 89 44 24 28 48 89 4c 24 48 4c 8b 44 24 20 4f 8d 04 c8 4c 89 44 24 18 4c 8b 44 24 10 4f 8d 04 d0 4c 89 44 24 38 48 8b 44 24 50 48 8b 4c 24 40 45 31 db 48 83 fa 40 0f 8c 47 03 00 00 48 83 ec 40 f3 0f 7f 34 24 f3 0f 7f 7c 24 10 f3 44 0f 7f 44 24 20 f3 44 0f 7f 4c 24 30 48 83 fa 40 0f 8c 03 03 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 0f 6f 61 40 f3 0f 6f 69 50 f3 0f 6f 71 60 f3 0f 6f 79 70 4c 8b 44 24 60 4c 8b 4c 24 40 4d 85 c9 74 67 4d 8b 10 4f 8d 14 5a f3 45 0f 6f 02 66 41 0f fd c0 f3 45 0f 6f 42 10 66 41 0f fd c8 f3 45 0f 6f 42 20 66 41 0f fd d0 f3 45 0f 6f 42 30 66 41 0f fd d8 f3 45 0f 6f 42 40 66 41 0f fd e0 f3 45 0f 6f 42 50 66 41 0f fd e8 f3 45 0f 6f 42 60 66 41 0f fd f0 f3 45 0f 6f 42 70 66 41 0f fd f8 49 83 c0 08 49 ff c9 75 99 4c 8b 44 24 50 4c 8b 4c 24 48 4d 85 c9 74 67 4d 8b 10 4f 8d 14 5a f3 45 0f 6f 02 66 41 0f f9 c0 f3 45 0f 6f 42 10 66 41 0f f9 c8 f3 45 0f 6f 42 20 66 41 0f f9 d0 f3 45 0f 6f 42 30 66 41 0f f9 d8 f3 45 0f 6f 42 40 66 41 0f f9 e0 f3 45 0f 6f 42 50 66 41 0f f9 e8 f3 45 0f 6f 42 60 66 41 0f f9 f0 f3 45 0f 6f 42 70 66 41 0f f9 f8 49 83 c0 08 49 ff c9 75 99 4c 8b 44 24 58 4c 8b 4c 24 68 4d 85 c9 0f 84 c3 00 00 00 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd c0 66 41 0f fd c9 f3 45 0f 6f 42 10 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd d0 66 41 0f fd d9 f3 45 0f 6f 42 20 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd e0 66 41 0f fd e9 f3 45 0f 6f 42 30 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd f0 66 41 0f fd f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 0f 85 3d ff ff ff 4c 8b 44 24 78 4c 8b 8c 24 88 00 00 00 4d 85 c9 0f 84 c3 00 00 00 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 c0 66 41 0f f9 c9 f3 45 0f 6f 42 10 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 d0 66 41 0f f9 d9 f3 45 0f 6f 42 20 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 e0 66 41 0f f9 e9 f3 45 0f 6f 42 30 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 f0 66 41 0f f9 f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 0f 85 3d ff ff ff f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 f3 0f 7f 60 40 f3 0f 7f 68 50 f3 0f 7f 70 60 f3 0f 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 f3 fc ff ff f3 0f 6f 34 24 f3 0f 6f 7c 24 10 f3 44 0f 6f 44 24 20 f3 44 0f 6f 4c 24 30 48 83 c4 40 48 85 d2 0f 84 ae 00 00 00 48 89 54 24 30 44 0f b7 09 4c 8b 44 24 20 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 54 24 08 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 18 4c 8b 54 24 28 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 38 4c 8b 54 24 48 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 30 0f 85 57 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 83 c4 60'
+        if not windows then satir_karma_sse2='4c 8b 04 24 48 8b 54 24 30 48 85 d2 0f 8c 3d 04 00 00 4d 8b 48 10 4d 85 c9 0f 8c 30 04 00 00 4d 8b 50 18 4d 85 d2 0f 8c 23 04 00 00 49 8b 00 4c 29 c8 0f 8c 17 04 00 00 49 8b 48 08 4c 29 d1 0f 8c 0a 04 00 00 4c 89 0c 24 4c 89 54 24 08 48 89 44 24 28 48 89 4c 24 48 4c 8b 44 24 20 4f 8d 04 c8 4c 89 44 24 18 4c 8b 44 24 10 4f 8d 04 d0 4c 89 44 24 38 48 8b 44 24 50 48 8b 4c 24 40 45 31 db 48 83 fa 40 0f 8c 09 03 00 00 48 83 fa 40 0f 8c ff 02 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 0f 6f 61 40 f3 0f 6f 69 50 f3 0f 6f 71 60 f3 0f 6f 79 70 4c 8b 44 24 20 4c 8b 0c 24 4d 85 c9 74 67 4d 8b 10 4f 8d 14 5a f3 45 0f 6f 02 66 41 0f fd c0 f3 45 0f 6f 42 10 66 41 0f fd c8 f3 45 0f 6f 42 20 66 41 0f fd d0 f3 45 0f 6f 42 30 66 41 0f fd d8 f3 45 0f 6f 42 40 66 41 0f fd e0 f3 45 0f 6f 42 50 66 41 0f fd e8 f3 45 0f 6f 42 60 66 41 0f fd f0 f3 45 0f 6f 42 70 66 41 0f fd f8 49 83 c0 08 49 ff c9 75 99 4c 8b 44 24 10 4c 8b 4c 24 08 4d 85 c9 74 67 4d 8b 10 4f 8d 14 5a f3 45 0f 6f 02 66 41 0f f9 c0 f3 45 0f 6f 42 10 66 41 0f f9 c8 f3 45 0f 6f 42 20 66 41 0f f9 d0 f3 45 0f 6f 42 30 66 41 0f f9 d8 f3 45 0f 6f 42 40 66 41 0f f9 e0 f3 45 0f 6f 42 50 66 41 0f f9 e8 f3 45 0f 6f 42 60 66 41 0f f9 f0 f3 45 0f 6f 42 70 66 41 0f f9 f8 49 83 c0 08 49 ff c9 75 99 4c 8b 44 24 18 4c 8b 4c 24 28 4d 85 c9 0f 84 c3 00 00 00 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd c0 66 41 0f fd c9 f3 45 0f 6f 42 10 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd d0 66 41 0f fd d9 f3 45 0f 6f 42 20 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd e0 66 41 0f fd e9 f3 45 0f 6f 42 30 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd f0 66 41 0f fd f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 0f 85 3d ff ff ff 4c 8b 44 24 38 4c 8b 4c 24 48 4d 85 c9 0f 84 c3 00 00 00 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 c0 66 41 0f f9 c9 f3 45 0f 6f 42 10 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 d0 66 41 0f f9 d9 f3 45 0f 6f 42 20 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 e0 66 41 0f f9 e9 f3 45 0f 6f 42 30 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 f0 66 41 0f f9 f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 0f 85 3d ff ff ff f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 f3 0f 7f 60 40 f3 0f 7f 68 50 f3 0f 7f 70 60 f3 0f 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 f7 fc ff ff 48 85 d2 0f 84 ae 00 00 00 48 89 54 24 30 44 0f b7 09 4c 8b 44 24 20 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 54 24 08 4d 85 d2 74 14 49 8b 10 42 0f b7 14 5a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 18 4c 8b 54 24 28 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 38 4c 8b 54 24 48 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 30 0f 85 57 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 83 c4 60' end
+        Y.simd_call_x64('satir_karma_sse2',satir_karma_sse2,e,96);return
       end
       generate({'call','__t_satırlar_karma_düz',e[3],type='i64'});return
     end
@@ -8517,19 +10512,17 @@ end
           Y.args_push(e)
           for r=#e[3]-1,0,-1 do pop(r) end
         end
-        local satir_i8_neon='5f 00 00 f1 eb 0d 00 54 9f 00 00 f1 ab 0d 00 54 df 00 00 f1 6b 0d 00 54 07 00 80 d2 5f 00 02 f1 0b 0a 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad e8 03 03 aa e9 03 04 aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 40 05 42 ad 42 0d 43 ad 18 13 20 0e 39 13 20 4e 5a 13 21 0e 7b 13 21 4e 9c 13 22 0e bd 13 22 4e de 13 23 0e ff 13 23 4e 29 05 00 f1 e1 fc ff 54 e8 03 05 aa e9 03 06 aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 40 05 42 ad 42 0d 43 ad 18 33 20 0e 39 33 20 4e 5a 33 21 0e 7b 33 21 4e 9c 33 22 0e bd 33 22 4e de 33 23 0e ff 33 23 4e 29 05 00 f1 e1 fc ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 04 91 21 00 04 91 e7 00 02 91 42 00 02 d1 b0 ff ff 17 c2 02 00 b4 2b 24 40 78 e8 03 03 aa e9 03 04 aa c9 00 00 b4 0a 85 40 f8 4c 69 e7 38 6b 01 0c 0b 29 05 00 f1 81 ff ff 54 e8 03 05 aa e9 03 06 aa c9 00 00 b4 0a 85 40 f8 4c 69 e7 38 6b 01 0c 4b 29 05 00 f1 81 ff ff 54 0b 24 00 78 e7 04 00 91 42 04 00 d1 eb ff ff 17 00 00 80 d2 02 00 00 14 00 00 80 92'
-        if Y.cekirdek_hiza>0 then local d=(-#code)%Y.cekirdek_hiza; for _=1,d//4 do u32(0xd503201f) end end
-        hex(satir_i8_neon);return
+        local satir_i8_neon='5f 00 00 f1 ab 4c 00 54 9f 00 00 f1 6b 4c 00 54 df 00 00 f1 2b 4c 00 54 5f 00 04 f1 e0 14 00 54 5f 00 02 f1 61 3e 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad 84 18 00 f1 eb 05 00 54 6a 2c c1 a8 6c 34 41 a9 80 01 80 f9 a0 01 80 f9 40 05 40 ad 64 15 40 ad 42 0d 41 ad 66 1d 41 ad 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 10 12 24 0e 31 12 24 4e 52 12 25 0e 73 12 25 4e 94 12 26 0e b5 12 26 4e d6 12 27 0e f7 12 27 4e 40 05 42 ad 64 15 42 ad 42 0d 43 ad 66 1d 43 ad 18 13 20 0e 39 13 20 4e 5a 13 21 0e 7b 13 21 4e 9c 13 22 0e bd 13 22 4e de 13 23 0e ff 13 23 4e 18 13 24 0e 39 13 24 4e 5a 13 25 0e 7b 13 25 4e 9c 13 26 0e bd 13 26 4e de 13 27 0e ff 13 27 4e 84 08 00 f1 6a fa ff 54 84 18 00 b1 04 03 00 b4 6a 84 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 18 13 24 0e 39 13 24 4e 5a 13 25 0e 7b 13 25 4e 9c 13 26 0e bd 13 26 4e de 13 27 0e ff 13 27 4e 84 04 00 f1 41 fd ff 54 c6 18 00 f1 eb 05 00 54 aa 2c c1 a8 ac 34 41 a9 80 01 80 f9 a0 01 80 f9 40 05 40 ad 64 15 40 ad 42 0d 41 ad 66 1d 41 ad 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 10 32 24 0e 31 32 24 4e 52 32 25 0e 73 32 25 4e 94 32 26 0e b5 32 26 4e d6 32 27 0e f7 32 27 4e 40 05 42 ad 64 15 42 ad 42 0d 43 ad 66 1d 43 ad 18 33 20 0e 39 33 20 4e 5a 33 21 0e 7b 33 21 4e 9c 33 22 0e bd 33 22 4e de 33 23 0e ff 33 23 4e 18 33 24 0e 39 33 24 4e 5a 33 25 0e 7b 33 25 4e 9c 33 26 0e bd 33 26 4e de 33 27 0e ff 33 27 4e c6 08 00 f1 6a fa ff 54 c6 18 00 b1 06 03 00 b4 aa 84 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 18 33 24 0e 39 33 24 4e 5a 33 25 0e 7b 33 25 4e 9c 33 26 0e bd 33 26 4e de 33 27 0e ff 33 27 4e c6 04 00 f1 41 fd ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 80 d2 ba 01 00 14 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad e8 03 03 aa e9 03 04 aa 29 19 00 f1 eb 05 00 54 0a 2d c1 a8 0c 35 41 a9 80 01 80 f9 a0 01 80 f9 40 05 40 ad 64 15 40 ad 42 0d 41 ad 66 1d 41 ad 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 10 12 24 0e 31 12 24 4e 52 12 25 0e 73 12 25 4e 94 12 26 0e b5 12 26 4e d6 12 27 0e f7 12 27 4e 40 05 42 ad 64 15 42 ad 42 0d 43 ad 66 1d 43 ad 18 13 20 0e 39 13 20 4e 5a 13 21 0e 7b 13 21 4e 9c 13 22 0e bd 13 22 4e de 13 23 0e ff 13 23 4e 18 13 24 0e 39 13 24 4e 5a 13 25 0e 7b 13 25 4e 9c 13 26 0e bd 13 26 4e de 13 27 0e ff 13 27 4e 29 09 00 f1 6a fa ff 54 29 19 00 b1 09 03 00 b4 0a 85 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 18 13 24 0e 39 13 24 4e 5a 13 25 0e 7b 13 25 4e 9c 13 26 0e bd 13 26 4e de 13 27 0e ff 13 27 4e 29 05 00 f1 41 fd ff 54 e8 03 05 aa e9 03 06 aa 29 19 00 f1 eb 05 00 54 0a 2d c1 a8 0c 35 41 a9 80 01 80 f9 a0 01 80 f9 40 05 40 ad 64 15 40 ad 42 0d 41 ad 66 1d 41 ad 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 10 32 24 0e 31 32 24 4e 52 32 25 0e 73 32 25 4e 94 32 26 0e b5 32 26 4e d6 32 27 0e f7 32 27 4e 40 05 42 ad 64 15 42 ad 42 0d 43 ad 66 1d 43 ad 18 33 20 0e 39 33 20 4e 5a 33 21 0e 7b 33 21 4e 9c 33 22 0e bd 33 22 4e de 33 23 0e ff 33 23 4e 18 33 24 0e 39 33 24 4e 5a 33 25 0e 7b 33 25 4e 9c 33 26 0e bd 33 26 4e de 33 27 0e ff 33 27 4e 29 09 00 f1 6a fa ff 54 29 19 00 b1 09 03 00 b4 0a 85 40 f8 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 18 33 24 0e 39 33 24 4e 5a 33 25 0e 7b 33 25 4e 9c 33 26 0e bd 33 26 4e de 33 27 0e ff 33 27 4e 29 05 00 f1 41 fd ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 30 44 48 ad 32 4c 49 ad 34 54 4a ad 36 5c 4b ad 38 64 4c ad 3a 6c 4d ad 3c 74 4e ad 3e 7c 4f ad e8 03 03 aa e9 03 04 aa 29 19 00 f1 eb 05 00 54 0a 2d c1 a8 0c 35 41 a9 80 41 80 f9 a0 41 80 f9 40 05 44 ad 64 15 44 ad 42 0d 45 ad 66 1d 45 ad 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 10 12 24 0e 31 12 24 4e 52 12 25 0e 73 12 25 4e 94 12 26 0e b5 12 26 4e d6 12 27 0e f7 12 27 4e 40 05 46 ad 64 15 46 ad 42 0d 47 ad 66 1d 47 ad 18 13 20 0e 39 13 20 4e 5a 13 21 0e 7b 13 21 4e 9c 13 22 0e bd 13 22 4e de 13 23 0e ff 13 23 4e 18 13 24 0e 39 13 24 4e 5a 13 25 0e 7b 13 25 4e 9c 13 26 0e bd 13 26 4e de 13 27 0e ff 13 27 4e 29 09 00 f1 6a fa ff 54 29 19 00 b1 09 03 00 b4 0a 85 40 f8 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 18 13 24 0e 39 13 24 4e 5a 13 25 0e 7b 13 25 4e 9c 13 26 0e bd 13 26 4e de 13 27 0e ff 13 27 4e 29 05 00 f1 41 fd ff 54 e8 03 05 aa e9 03 06 aa 29 19 00 f1 eb 05 00 54 0a 2d c1 a8 0c 35 41 a9 80 41 80 f9 a0 41 80 f9 40 05 44 ad 64 15 44 ad 42 0d 45 ad 66 1d 45 ad 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 10 32 24 0e 31 32 24 4e 52 32 25 0e 73 32 25 4e 94 32 26 0e b5 32 26 4e d6 32 27 0e f7 32 27 4e 40 05 46 ad 64 15 46 ad 42 0d 47 ad 66 1d 47 ad 18 33 20 0e 39 33 20 4e 5a 33 21 0e 7b 33 21 4e 9c 33 22 0e bd 33 22 4e de 33 23 0e ff 33 23 4e 18 33 24 0e 39 33 24 4e 5a 33 25 0e 7b 33 25 4e 9c 33 26 0e bd 33 26 4e de 33 27 0e ff 33 27 4e 29 09 00 f1 6a fa ff 54 29 19 00 b1 09 03 00 b4 0a 85 40 f8 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 18 33 24 0e 39 33 24 4e 5a 33 25 0e 7b 33 25 4e 9c 33 26 0e bd 33 26 4e de 33 27 0e ff 33 27 4e 29 05 00 f1 41 fd ff 54 10 44 08 ad 12 4c 09 ad 14 54 0a ad 16 5c 0b ad 18 64 0c ad 1a 6c 0d ad 1c 74 0e ad 1e 7c 0f ad 00 00 80 d2 6c 00 00 14 07 00 80 d2 5f 00 02 f1 0b 0a 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad e8 03 03 aa e9 03 04 aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 40 05 42 ad 42 0d 43 ad 18 13 20 0e 39 13 20 4e 5a 13 21 0e 7b 13 21 4e 9c 13 22 0e bd 13 22 4e de 13 23 0e ff 13 23 4e 29 05 00 f1 e1 fc ff 54 e8 03 05 aa e9 03 06 aa 69 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 42 0d 41 ad 40 41 80 f9 40 61 80 f9 10 32 20 0e 31 32 20 4e 52 32 21 0e 73 32 21 4e 94 32 22 0e b5 32 22 4e d6 32 23 0e f7 32 23 4e 40 05 42 ad 42 0d 43 ad 18 33 20 0e 39 33 20 4e 5a 33 21 0e 7b 33 21 4e 9c 33 22 0e bd 33 22 4e de 33 23 0e ff 33 23 4e 29 05 00 f1 e1 fc ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 04 91 21 00 04 91 e7 00 02 91 42 00 02 d1 b0 ff ff 17 c2 02 00 b4 2b 24 40 78 e8 03 03 aa e9 03 04 aa c9 00 00 b4 0a 85 40 f8 4c 69 e7 38 6b 01 0c 0b 29 05 00 f1 81 ff ff 54 e8 03 05 aa e9 03 06 aa c9 00 00 b4 0a 85 40 f8 4c 69 e7 38 6b 01 0c 4b 29 05 00 f1 81 ff ff 54 0b 24 00 78 e7 04 00 91 42 04 00 d1 eb ff ff 17 00 00 80 d2 02 00 00 14 00 00 80 92'
+        Y.simd_call_arm('satir_i8_neon',satir_i8_neon);return
       end
       local wide_done
       if not arm and (instruction=='avx512bw' or (instruction=='auto' and Y.avx512_auto)) then
 
-        local satir_i8_avx512bw='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 34 04 00 00 48 83 7c 24 20 00 0f 8c 28 04 00 00 48 83 3c 24 00 0f 8c 1d 04 00 00 45 31 db 48 81 fa 00 01 00 00 0f 8c e7 01 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 e1 ff 48 6f 61 04 62 e1 ff 48 6f 69 05 62 e1 ff 48 6f 71 06 62 e1 ff 48 6f 79 07 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 0f 84 9a 00 00 00 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 fd e0 62 81 55 40 fd e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 fd f0 62 81 45 40 fd f9 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 49 83 c0 08 49 ff c9 0f 85 66 ff ff ff 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 0f 84 9a 00 00 00 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 f9 e0 62 81 55 40 f9 e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 f9 f0 62 81 45 40 f9 f9 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 49 83 c0 08 49 ff c9 0f 85 66 ff ff ff 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 62 e1 ff 48 7f 60 04 62 e1 ff 48 7f 68 05 62 e1 ff 48 7f 70 06 62 e1 ff 48 7f 78 07 48 05 00 02 00 00 48 81 c1 00 02 00 00 49 81 c3 00 01 00 00 48 81 ea 00 01 00 00 e9 0c fe ff ff 48 81 fa 80 00 00 00 0f 8c f7 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 42 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 49 83 c0 08 49 ff c9 75 be 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 42 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 49 83 c0 08 49 ff c9 75 be 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 fc fe ff ff 48 83 fa 40 0f 8c ab 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 2d 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 d3 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 2d 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 d3 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 4b ff ff ff 48 85 d2 74 64 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 40 75 a1 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
-        if instruction=='avx512bw' then Y.args_push(e);hex(satir_i8_avx512bw);return end
+        local satir_i8_avx512bw='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 7e 08 00 00 48 83 7c 24 20 00 0f 8c 72 08 00 00 48 83 3c 24 00 0f 8c 67 08 00 00 48 81 fa 00 01 00 00 0f 84 89 01 00 00 48 81 fa 80 00 00 00 0f 85 30 04 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 4c 8b 44 24 30 4c 8b 4c 24 20 49 83 e9 04 7e 4c 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 49 83 c0 08 49 ff c9 75 b4 49 83 c1 04 74 3f 4d 8b 10 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 49 83 c0 08 49 ff c9 75 c1 4c 8b 44 24 10 4c 8b 0c 24 49 83 e9 04 7e 4c 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 49 83 c0 08 49 ff c9 75 b4 49 83 c1 04 74 3f 4d 8b 10 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 49 83 c0 08 49 ff c9 75 c1 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 e9 cd 06 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 e1 ff 48 6f 61 04 62 e1 ff 48 6f 69 05 62 e1 ff 48 6f 71 06 62 e1 ff 48 6f 79 07 4c 8b 44 24 30 4c 8b 4c 24 20 49 83 e9 04 0f 8e 94 00 00 00 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 41 0f 18 8b 80 00 00 00 41 0f 18 8b c0 00 00 00 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 fd e0 62 81 55 40 fd e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 fd f0 62 81 45 40 fd f9 49 83 c0 08 49 ff c9 0f 85 6c ff ff ff 49 83 c1 04 74 73 4d 8b 10 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 fd e0 62 81 55 40 fd e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 fd f0 62 81 45 40 fd f9 49 83 c0 08 49 ff c9 75 8d 4c 8b 44 24 10 4c 8b 0c 24 49 83 e9 04 0f 8e 94 00 00 00 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 41 0f 18 8b 80 00 00 00 41 0f 18 8b c0 00 00 00 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 f9 e0 62 81 55 40 f9 e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 f9 f0 62 81 45 40 f9 f9 49 83 c0 08 49 ff c9 0f 85 6c ff ff ff 49 83 c1 04 74 73 4d 8b 10 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 f9 e0 62 81 55 40 f9 e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 f9 f0 62 81 45 40 f9 f9 49 83 c0 08 49 ff c9 75 8d 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 62 e1 ff 48 7f 60 04 62 e1 ff 48 7f 68 05 62 e1 ff 48 7f 70 06 62 e1 ff 48 7f 78 07 e9 19 04 00 00 45 31 db 48 81 fa 00 01 00 00 0f 8c e7 01 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 e1 ff 48 6f 61 04 62 e1 ff 48 6f 69 05 62 e1 ff 48 6f 71 06 62 e1 ff 48 6f 79 07 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 0f 84 9a 00 00 00 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 fd e0 62 81 55 40 fd e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 fd f0 62 81 45 40 fd f9 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 49 83 c0 08 49 ff c9 0f 85 66 ff ff ff 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 0f 84 9a 00 00 00 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 62 42 7d 48 20 42 04 62 42 7d 48 20 4a 05 62 81 5d 40 f9 e0 62 81 55 40 f9 e9 62 42 7d 48 20 42 06 62 42 7d 48 20 4a 07 62 81 4d 40 f9 f0 62 81 45 40 f9 f9 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 49 83 c0 08 49 ff c9 0f 85 66 ff ff ff 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 62 e1 ff 48 7f 60 04 62 e1 ff 48 7f 68 05 62 e1 ff 48 7f 70 06 62 e1 ff 48 7f 78 07 48 05 00 02 00 00 48 81 c1 00 02 00 00 49 81 c3 00 01 00 00 48 81 ea 00 01 00 00 e9 0c fe ff ff 48 81 fa 80 00 00 00 0f 8c f7 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 42 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 fd d0 62 81 65 40 fd d9 49 83 c0 08 49 ff c9 75 be 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 42 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 62 42 7d 48 20 42 02 62 42 7d 48 20 4a 03 62 81 6d 40 f9 d0 62 81 65 40 f9 d9 49 83 c0 08 49 ff c9 75 be 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 fc fe ff ff 48 83 fa 40 0f 8c ab 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 2d 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 d3 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 2d 4d 8b 10 4d 01 da 62 42 7d 48 20 02 62 42 7d 48 20 4a 01 62 81 7d 40 f9 c0 62 81 75 40 f9 c9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 d3 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 4b ff ff ff 48 85 d2 74 64 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 40 75 a1 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
+        if instruction=='avx512bw' then Y.simd_call_x64('satir_i8_avx512bw',satir_i8_avx512bw,e,112);return end
         local fallback=label();wide_done=label()
         H.x64_cpu_dal(16,fallback)
-        Y.args_push(e)
-        hex(satir_i8_avx512bw);jump(wide_done);mark(fallback)
+        Y.simd_call_x64('satir_i8_avx512bw',satir_i8_avx512bw,e,112);jump(wide_done);mark(fallback)
       end
       if not arm and instruction=='auto' then
         local fallback,fallback2,done=label(),label(),label()
@@ -8537,32 +10530,35 @@ end
         instruction='avx2';generate(e);instruction='auto';jump(done);mark(fallback)
         H.x64_cpu_dal(2,fallback2)
         instruction='avx';generate(e);instruction='auto';jump(done);mark(fallback2)
-        generate({'call','__t_satırlar_i8_i16_düz',e[3],type='i64'});mark(done)
+        instruction='sse2';generate(e);instruction='auto';mark(done)
         if wide_done then mark(wide_done) end;return
       end
       if not arm and (instruction=='avx2' or instruction=='avx512') then
-        Y.args_push(e)
 
-        local satir_i8_avx2='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 5f 02 00 00 48 83 7c 24 20 00 0f 8c 53 02 00 00 48 83 3c 24 00 0f 8c 48 02 00 00 45 31 db 48 81 fa 80 00 00 00 0f 8c cb 01 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 81 fa 80 00 00 00 0f 8c 88 01 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 70 4c 8b 4c 24 60 4d 85 c9 74 6e 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 92 4c 8b 44 24 50 4c 8b 4c 24 40 4d 85 c9 74 76 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 8a c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 6b fe ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 48 85 d2 74 64 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 40 75 a1 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
-        hex(satir_i8_avx2);if wide_done then mark(wide_done) end;return
+        local satir_i8_avx2='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c d1 04 00 00 48 83 7c 24 20 00 0f 8c c5 04 00 00 48 83 3c 24 00 0f 8c ba 04 00 00 48 81 fa 80 00 00 00 0f 85 65 02 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 70 4c 8b 4c 24 60 49 83 e9 04 7e 68 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 49 83 c0 08 49 ff c9 75 98 49 83 c1 04 74 5b 4d 8b 10 c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 49 83 c0 08 49 ff c9 75 a5 4c 8b 44 24 50 4c 8b 4c 24 40 49 83 e9 04 7e 70 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 49 83 c0 08 49 ff c9 75 90 49 83 c1 04 74 63 4d 8b 10 c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 49 83 c0 08 49 ff c9 75 9d c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 31 c0 e9 4f 02 00 00 45 31 db 48 81 fa 80 00 00 00 0f 8c cb 01 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 81 fa 80 00 00 00 0f 8c 88 01 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 70 4c 8b 4c 24 60 4d 85 c9 74 6e 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 92 4c 8b 44 24 50 4c 8b 4c 24 40 4d 85 c9 74 76 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 8a c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 6b fe ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 48 85 d2 74 64 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 40 75 a1 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
+        if not windows then satir_i8_avx2='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 63 04 00 00 48 83 7c 24 20 00 0f 8c 57 04 00 00 48 83 3c 24 00 0f 8c 4c 04 00 00 48 81 fa 80 00 00 00 0f 85 2e 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 30 4c 8b 4c 24 20 49 83 e9 04 7e 68 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 49 83 c0 08 49 ff c9 75 98 49 83 c1 04 74 5b 4d 8b 10 c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 49 83 c0 08 49 ff c9 75 a5 4c 8b 44 24 10 4c 8b 0c 24 49 83 e9 04 7e 70 4d 8b 10 4d 8b 58 20 41 0f 18 0b 41 0f 18 4b 40 c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 49 83 c0 08 49 ff c9 75 90 49 83 c1 04 74 63 4d 8b 10 c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 49 83 c0 08 49 ff c9 75 9d c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 31 c0 e9 18 02 00 00 45 31 db 48 81 fa 80 00 00 00 0f 8c 94 01 00 00 48 81 fa 80 00 00 00 0f 8c 87 01 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 6e 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c5 bd fd c0 c5 b5 fd c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c5 bd fd d2 c5 b5 fd db c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c5 bd fd e4 c5 b5 fd ed c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c5 bd fd f6 c5 b5 fd ff 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 92 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 76 4d 8b 10 4d 01 da c4 42 7d 20 02 c4 42 7d 20 4a 10 c4 c1 7d f9 c0 c4 c1 75 f9 c9 c4 42 7d 20 42 20 c4 42 7d 20 4a 30 c4 c1 6d f9 d0 c4 c1 65 f9 d9 c4 42 7d 20 42 40 c4 42 7d 20 4a 50 c4 c1 5d f9 e0 c4 c1 55 f9 e9 c4 42 7d 20 42 60 c4 42 7d 20 4a 70 c4 c1 4d f9 f0 c4 c1 45 f9 f9 41 0f 18 8a 80 00 00 00 41 0f 18 8a c0 00 00 00 49 83 c0 08 49 ff c9 75 8a c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 80 00 00 00 48 81 ea 80 00 00 00 e9 6c fe ff ff 48 85 d2 74 64 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 40 75 a1 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70' end
+        Y.simd_call_x64('satir_i8_avx2',satir_i8_avx2,e,112);if wide_done then mark(wide_done) end;return
       end
       if not arm and instruction=='avx' then
-        Y.args_push(e)
 
         local satir_i8_avx='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 25 02 00 00 48 83 7c 24 20 00 0f 8c 19 02 00 00 48 83 3c 24 00 0f 8c 0e 02 00 00 45 31 db 48 83 fa 40 0f 8c 94 01 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 83 fa 40 0f 8c 54 01 00 00 c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c5 fa 6f 61 40 c5 fa 6f 69 50 c5 fa 6f 71 60 c5 fa 6f 79 70 4c 8b 44 24 70 4c 8b 4c 24 60 4d 85 c9 74 63 4d 8b 10 4d 01 da c4 42 79 20 02 c4 42 79 20 4a 08 c5 b9 fd c0 c5 b1 fd c9 c4 42 79 20 42 10 c4 42 79 20 4a 18 c5 b9 fd d2 c5 b1 fd db c4 42 79 20 42 20 c4 42 79 20 4a 28 c5 b9 fd e4 c5 b1 fd ed c4 42 79 20 42 30 c4 42 79 20 4a 38 c5 b9 fd f6 c5 b1 fd ff 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 9d 4c 8b 44 24 50 4c 8b 4c 24 40 4d 85 c9 74 6b 4d 8b 10 4d 01 da c4 42 79 20 02 c4 42 79 20 4a 08 c4 c1 79 f9 c0 c4 c1 71 f9 c9 c4 42 79 20 42 10 c4 42 79 20 4a 18 c4 c1 69 f9 d0 c4 c1 61 f9 d9 c4 42 79 20 42 20 c4 42 79 20 4a 28 c4 c1 59 f9 e0 c4 c1 51 f9 e9 c4 42 79 20 42 30 c4 42 79 20 4a 38 c4 c1 49 f9 f0 c4 c1 41 f9 f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 75 95 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 c5 fa 7f 60 40 c5 fa 7f 68 50 c5 fa 7f 70 60 c5 fa 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 a2 fe ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 48 85 d2 74 64 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 40 75 a1 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
-        hex(satir_i8_avx);return
+        Y.simd_call_x64('satir_i8_avx',satir_i8_avx,e,112);return
+      end
+      if not arm and instruction=='sse2' then
+        local satir_i8_sse2='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c e9 02 00 00 48 83 7c 24 20 00 0f 8c dd 02 00 00 48 83 3c 24 00 0f 8c d2 02 00 00 45 31 db 48 83 fa 40 0f 8c 58 02 00 00 48 83 ec 40 f3 0f 7f 34 24 f3 0f 7f 7c 24 10 f3 44 0f 7f 44 24 20 f3 44 0f 7f 4c 24 30 48 83 fa 40 0f 8c 14 02 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 0f 6f 61 40 f3 0f 6f 69 50 f3 0f 6f 71 60 f3 0f 6f 79 70 4c 8b 44 24 70 4c 8b 4c 24 60 4d 85 c9 0f 84 c3 00 00 00 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd c0 66 41 0f fd c9 f3 45 0f 6f 42 10 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd d0 66 41 0f fd d9 f3 45 0f 6f 42 20 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd e0 66 41 0f fd e9 f3 45 0f 6f 42 30 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd f0 66 41 0f fd f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 0f 85 3d ff ff ff 4c 8b 44 24 50 4c 8b 4c 24 40 4d 85 c9 0f 84 c3 00 00 00 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 c0 66 41 0f f9 c9 f3 45 0f 6f 42 10 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 d0 66 41 0f f9 d9 f3 45 0f 6f 42 20 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 e0 66 41 0f f9 e9 f3 45 0f 6f 42 30 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 f0 66 41 0f f9 f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 0f 85 3d ff ff ff f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 f3 0f 7f 60 40 f3 0f 7f 68 50 f3 0f 7f 70 60 f3 0f 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 e2 fd ff ff f3 0f 6f 34 24 f3 0f 6f 7c 24 10 f3 44 0f 6f 44 24 20 f3 44 0f 6f 4c 24 30 48 83 c4 40 48 85 d2 74 64 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 40 75 a1 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 83 c4 70'
+        if not windows then satir_i8_sse2='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c ae 02 00 00 48 83 7c 24 20 00 0f 8c a2 02 00 00 48 83 3c 24 00 0f 8c 97 02 00 00 45 31 db 48 83 fa 40 0f 8c 1d 02 00 00 48 83 fa 40 0f 8c 13 02 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 0f 6f 61 40 f3 0f 6f 69 50 f3 0f 6f 71 60 f3 0f 6f 79 70 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 0f 84 c3 00 00 00 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd c0 66 41 0f fd c9 f3 45 0f 6f 42 10 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd d0 66 41 0f fd d9 f3 45 0f 6f 42 20 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd e0 66 41 0f fd e9 f3 45 0f 6f 42 30 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f fd f0 66 41 0f fd f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 0f 85 3d ff ff ff 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 0f 84 c3 00 00 00 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 c0 66 41 0f f9 c9 f3 45 0f 6f 42 10 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 d0 66 41 0f f9 d9 f3 45 0f 6f 42 20 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 e0 66 41 0f f9 e9 f3 45 0f 6f 42 30 66 45 0f 6f c8 66 45 0f 60 c0 66 45 0f 68 c9 66 41 0f 71 e0 08 66 41 0f 71 e1 08 66 41 0f f9 f0 66 41 0f f9 f9 41 0f 18 4a 40 49 83 c0 08 49 ff c9 0f 85 3d ff ff ff f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 f3 0f 7f 60 40 f3 0f 7f 68 50 f3 0f 7f 70 60 f3 0f 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 83 c3 40 48 83 ea 40 e9 e3 fd ff ff 48 85 d2 74 64 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f be 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 ff c3 48 ff 4c 24 40 75 a1 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 83 c4 70' end
+        Y.simd_call_x64('satir_i8_sse2',satir_i8_sse2,e,112);return
       end
       generate({'call','__t_satırlar_i8_i16_düz',e[3],type='i64'});return
     end
     if special=='satır_topla_çıkar_i16' then
       local wide_done
       if not arm and (instruction=='avx512bw' or (instruction=='auto' and Y.avx512_auto)) then
-        local satir_i16_avx512bw='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 46 03 00 00 48 83 7c 24 20 00 0f 8c 3a 03 00 00 48 83 3c 24 00 0f 8c 2f 03 00 00 4d 31 db 48 81 fa 00 01 00 00 0f 8c 37 01 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 e1 ff 48 6f 61 04 62 e1 ff 48 6f 69 05 62 e1 ff 48 6f 71 06 62 e1 ff 48 6f 79 07 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 46 4d 8b 10 4d 01 da 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 62 c1 6d 40 fd 52 02 62 c1 65 40 fd 5a 03 62 c1 5d 40 fd 62 04 62 c1 55 40 fd 6a 05 62 c1 4d 40 fd 72 06 62 c1 45 40 fd 7a 07 49 83 c0 08 49 ff c9 75 ba 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 46 4d 8b 10 4d 01 da 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 62 c1 5d 40 f9 62 04 62 c1 55 40 f9 6a 05 62 c1 4d 40 f9 72 06 62 c1 45 40 f9 7a 07 49 83 c0 08 49 ff c9 75 ba 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 62 e1 ff 48 7f 60 04 62 e1 ff 48 7f 68 05 62 e1 ff 48 7f 70 06 62 e1 ff 48 7f 78 07 48 05 00 02 00 00 48 81 c1 00 02 00 00 49 81 c3 00 02 00 00 48 81 ea 00 01 00 00 e9 bc fe ff ff 48 81 fa 80 00 00 00 0f 8c c7 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 2a 4d 8b 10 4d 01 da 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 62 c1 6d 40 fd 52 02 62 c1 65 40 fd 5a 03 49 83 c0 08 49 ff c9 75 d6 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 2a 4d 8b 10 4d 01 da 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 49 83 c0 08 49 ff c9 75 d6 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 00 01 00 00 48 81 ea 80 00 00 00 e9 2c ff ff ff 48 83 fa 40 0f 8c 8c 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 1c 4d 8b 10 4d 01 da 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 49 83 c0 08 49 ff c9 75 e4 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 1c 4d 8b 10 4d 01 da 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 49 83 c0 08 49 ff c9 75 e4 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 6a ff ff ff 48 85 d2 74 75 48 8b 4c 24 50 46 0f b7 0c 19 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 1d c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 41 01 c9 49 83 c0 08 49 ff ca 75 e3 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 20 c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 44 29 c9 41 89 c9 49 83 c0 08 49 ff ca 75 e0 66 44 89 08 48 83 c0 02 49 83 c3 02 48 ff ca eb 86 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
-        if instruction=='avx512bw' then Y.args_push(e);hex(satir_i16_avx512bw);return end
+        local satir_i16_avx512bw='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 2a 07 00 00 48 83 7c 24 20 00 0f 8c 1e 07 00 00 48 83 3c 24 00 0f 8c 13 07 00 00 48 83 7c 24 20 01 0f 85 98 03 00 00 48 83 3c 24 01 0f 84 fa 01 00 00 48 83 3c 24 02 0f 85 82 03 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 5c 24 10 4d 8b 0b 4d 8b 53 08 48 81 ea 80 00 00 00 0f 8c 1f 01 00 00 48 81 fa 00 01 00 00 7c 60 41 0f 18 88 00 02 00 00 41 0f 18 88 40 02 00 00 41 0f 18 88 80 02 00 00 41 0f 18 88 c0 02 00 00 41 0f 18 89 00 02 00 00 41 0f 18 89 40 02 00 00 41 0f 18 89 80 02 00 00 41 0f 18 89 c0 02 00 00 41 0f 18 8a 00 02 00 00 41 0f 18 8a 40 02 00 00 41 0f 18 8a 80 02 00 00 41 0f 18 8a c0 02 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 c1 7d 40 fd 00 62 c1 75 40 fd 48 01 62 c1 6d 40 fd 50 02 62 c1 65 40 fd 58 03 62 c1 7d 40 f9 01 62 c1 75 40 f9 49 01 62 c1 6d 40 f9 51 02 62 c1 65 40 f9 59 03 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c0 00 01 00 00 49 81 c1 00 01 00 00 49 81 c2 00 01 00 00 48 81 ea 80 00 00 00 0f 8d e1 fe ff ff 48 81 c2 80 00 00 00 48 83 fa 40 7c 67 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 c1 7d 40 fd 00 62 c1 75 40 fd 48 01 62 c1 7d 40 f9 01 62 c1 75 40 f9 49 01 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c0 80 00 00 00 49 81 c1 80 00 00 00 49 81 c2 80 00 00 00 48 83 ea 40 48 85 d2 0f 84 30 05 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 45 2b 1a 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 49 83 c2 02 48 ff ca 75 d3 e9 fe 04 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 4c 24 10 4d 8b 09 48 81 ea 80 00 00 00 0f 8c dd 00 00 00 48 81 fa 00 01 00 00 7c 40 41 0f 18 88 00 02 00 00 41 0f 18 88 40 02 00 00 41 0f 18 88 80 02 00 00 41 0f 18 88 c0 02 00 00 41 0f 18 89 00 02 00 00 41 0f 18 89 40 02 00 00 41 0f 18 89 80 02 00 00 41 0f 18 89 c0 02 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 c1 7d 40 fd 00 62 c1 75 40 fd 48 01 62 c1 6d 40 fd 50 02 62 c1 65 40 fd 58 03 62 c1 7d 40 f9 01 62 c1 75 40 f9 49 01 62 c1 6d 40 f9 51 02 62 c1 65 40 f9 59 03 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c0 00 01 00 00 49 81 c1 00 01 00 00 48 81 ea 80 00 00 00 0f 8d 23 ff ff ff 48 81 c2 80 00 00 00 48 83 fa 40 7c 53 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 c1 7d 40 fd 00 62 c1 75 40 fd 48 01 62 c1 7d 40 f9 01 62 c1 75 40 f9 49 01 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c0 80 00 00 00 49 81 c1 80 00 00 00 48 83 ea 40 48 85 d2 0f 84 9b 03 00 00 44 0f b7 11 45 0f b7 18 45 01 da 45 0f b7 19 45 29 da 66 44 89 10 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 48 ff ca 75 d5 e9 6b 03 00 00 4d 31 db 48 81 fa 00 01 00 00 0f 8c 77 01 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 e1 ff 48 6f 61 04 62 e1 ff 48 6f 69 05 62 e1 ff 48 6f 71 06 62 e1 ff 48 6f 79 07 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 66 4d 8b 10 4d 01 da 41 0f 18 8a 00 02 00 00 41 0f 18 8a 80 02 00 00 41 0f 18 8a 00 03 00 00 41 0f 18 8a 80 03 00 00 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 62 c1 6d 40 fd 52 02 62 c1 65 40 fd 5a 03 62 c1 5d 40 fd 62 04 62 c1 55 40 fd 6a 05 62 c1 4d 40 fd 72 06 62 c1 45 40 fd 7a 07 49 83 c0 08 49 ff c9 75 9a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 66 4d 8b 10 4d 01 da 41 0f 18 8a 00 02 00 00 41 0f 18 8a 80 02 00 00 41 0f 18 8a 00 03 00 00 41 0f 18 8a 80 03 00 00 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 62 c1 5d 40 f9 62 04 62 c1 55 40 f9 6a 05 62 c1 4d 40 f9 72 06 62 c1 45 40 f9 7a 07 49 83 c0 08 49 ff c9 75 9a 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 62 e1 ff 48 7f 60 04 62 e1 ff 48 7f 68 05 62 e1 ff 48 7f 70 06 62 e1 ff 48 7f 78 07 48 05 00 02 00 00 48 81 c1 00 02 00 00 49 81 c3 00 02 00 00 48 81 ea 00 01 00 00 e9 7c fe ff ff 48 81 fa 80 00 00 00 0f 8c c7 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 2a 4d 8b 10 4d 01 da 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 62 c1 6d 40 fd 52 02 62 c1 65 40 fd 5a 03 49 83 c0 08 49 ff c9 75 d6 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 2a 4d 8b 10 4d 01 da 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 62 c1 6d 40 f9 52 02 62 c1 65 40 f9 5a 03 49 83 c0 08 49 ff c9 75 d6 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 62 e1 ff 48 7f 50 02 62 e1 ff 48 7f 58 03 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 00 01 00 00 48 81 ea 80 00 00 00 e9 2c ff ff ff 48 83 fa 40 0f 8c 8c 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 1c 4d 8b 10 4d 01 da 62 c1 7d 40 fd 02 62 c1 75 40 fd 4a 01 49 83 c0 08 49 ff c9 75 e4 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 1c 4d 8b 10 4d 01 da 62 c1 7d 40 f9 02 62 c1 75 40 f9 4a 01 49 83 c0 08 49 ff c9 75 e4 62 e1 ff 48 7f 00 62 e1 ff 48 7f 48 01 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 6a ff ff ff 48 85 d2 74 75 48 8b 4c 24 50 46 0f b7 0c 19 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 1d c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 41 01 c9 49 83 c0 08 49 ff ca 75 e3 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 20 c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 44 29 c9 41 89 c9 49 83 c0 08 49 ff ca 75 e0 66 44 89 08 48 83 c0 02 49 83 c3 02 48 ff ca eb 86 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
+        if instruction=='avx512bw' then Y.simd_call_x64('satir_i16_avx512bw',satir_i16_avx512bw,e,112);return end
         local fallback=label();wide_done=label()
         H.x64_cpu_dal(16,fallback)
-        Y.args_push(e)
-        hex(satir_i16_avx512bw);jump(wide_done);mark(fallback)
+        Y.simd_call_x64('satir_i16_avx512bw',satir_i16_avx512bw,e,112);jump(wide_done);mark(fallback)
       end
       if not arm and instruction=='auto' then
         local fallback,fallback2,done=label(),label(),label()
@@ -8570,29 +10566,34 @@ end
         instruction='avx2';generate(e);instruction='auto';jump(done);mark(fallback)
         H.x64_cpu_dal(2,fallback2)
         instruction='avx';generate(e);instruction='auto';jump(done);mark(fallback2)
-        generate({'call','__t_satırlar_i16_düz',e[3],type='i64'});mark(done)
+        instruction='sse2';generate(e);instruction='auto';mark(done)
         if wide_done then mark(wide_done) end;return
       end
       if not arm and instruction=='avx' then
-        Y.args_push(e)
 
-        local satir_i16_avx='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c bf 01 00 00 48 83 7c 24 20 00 0f 8c b3 01 00 00 48 83 3c 24 00 0f 8c a8 01 00 00 45 31 db 48 83 fa 40 0f 8c 2d 01 00 00 48 83 ec 20 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 48 83 fa 40 0f 8c 05 01 00 00 c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c5 fa 6f 61 40 c5 fa 6f 69 50 c5 fa 6f 71 60 c5 fa 6f 79 70 4c 8b 44 24 50 4c 8b 4c 24 40 4d 85 c9 74 3e 4d 8b 10 4d 01 da c4 c1 79 fd 02 c4 c1 71 fd 4a 10 c4 c1 69 fd 52 20 c4 c1 61 fd 5a 30 c4 c1 59 fd 62 40 c4 c1 51 fd 6a 50 c4 c1 49 fd 72 60 c4 c1 41 fd 7a 70 49 83 c0 08 49 ff c9 75 c2 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 3e 4d 8b 10 4d 01 da c4 c1 79 f9 02 c4 c1 71 f9 4a 10 c4 c1 69 f9 52 20 c4 c1 61 f9 5a 30 c4 c1 59 f9 62 40 c4 c1 51 f9 6a 50 c4 c1 49 f9 72 60 c4 c1 41 f9 7a 70 49 83 c0 08 49 ff c9 75 c2 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 c5 fa 7f 60 40 c5 fa 7f 68 50 c5 fa 7f 70 60 c5 fa 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 f1 fe ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 48 83 c4 20 48 85 d2 74 65 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 83 c3 02 48 ff 4c 24 40 75 a0 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
-        hex(satir_i16_avx);return
+        local satir_i16_avx='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 78 03 00 00 48 83 7c 24 20 00 0f 8c 6c 03 00 00 48 83 3c 24 00 0f 8c 61 03 00 00 48 83 7c 24 20 01 0f 85 ad 01 00 00 48 83 3c 24 01 0f 84 ee 00 00 00 48 83 3c 24 02 0f 85 97 01 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 5c 24 10 4d 8b 0b 4d 8b 53 08 48 83 ea 20 0f 8c 89 00 00 00 c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c4 c1 79 fd 00 c4 c1 71 fd 48 10 c4 c1 69 fd 50 20 c4 c1 61 fd 58 30 c4 c1 79 f9 01 c4 c1 71 f9 49 10 c4 c1 69 f9 51 20 c4 c1 61 f9 59 30 c4 c1 79 f9 02 c4 c1 71 f9 4a 10 c4 c1 69 f9 52 20 c4 c1 61 f9 5a 30 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 48 83 c0 40 48 83 c1 40 49 83 c0 40 49 83 c1 40 49 83 c2 40 48 83 ea 20 0f 8d 77 ff ff ff 48 83 c2 20 0f 84 8a 02 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 45 2b 1a 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 49 83 c2 02 48 ff ca 75 d3 e9 58 02 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 4c 24 10 4d 8b 09 48 83 ea 20 7c 6a c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c4 c1 79 fd 00 c4 c1 71 fd 48 10 c4 c1 69 fd 50 20 c4 c1 61 fd 58 30 c4 c1 79 f9 01 c4 c1 71 f9 49 10 c4 c1 69 f9 51 20 c4 c1 61 f9 59 30 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 48 83 c0 40 48 83 c1 40 49 83 c0 40 49 83 c1 40 48 83 ea 20 7d 96 48 83 c2 20 0f 84 ce 01 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 48 ff ca 75 db e9 a4 01 00 00 45 31 db 48 83 fa 40 0f 8c 2d 01 00 00 48 83 ec 20 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 48 83 fa 40 0f 8c 05 01 00 00 c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c5 fa 6f 61 40 c5 fa 6f 69 50 c5 fa 6f 71 60 c5 fa 6f 79 70 4c 8b 44 24 50 4c 8b 4c 24 40 4d 85 c9 74 3e 4d 8b 10 4d 01 da c4 c1 79 fd 02 c4 c1 71 fd 4a 10 c4 c1 69 fd 52 20 c4 c1 61 fd 5a 30 c4 c1 59 fd 62 40 c4 c1 51 fd 6a 50 c4 c1 49 fd 72 60 c4 c1 41 fd 7a 70 49 83 c0 08 49 ff c9 75 c2 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 3e 4d 8b 10 4d 01 da c4 c1 79 f9 02 c4 c1 71 f9 4a 10 c4 c1 69 f9 52 20 c4 c1 61 f9 5a 30 c4 c1 59 f9 62 40 c4 c1 51 f9 6a 50 c4 c1 49 f9 72 60 c4 c1 41 f9 7a 70 49 83 c0 08 49 ff c9 75 c2 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 c5 fa 7f 60 40 c5 fa 7f 68 50 c5 fa 7f 70 60 c5 fa 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 f1 fe ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 48 83 c4 20 48 85 d2 74 65 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 83 c3 02 48 ff 4c 24 40 75 a0 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
+        if not windows then satir_i16_avx='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 59 03 00 00 48 83 7c 24 20 00 0f 8c 4d 03 00 00 48 83 3c 24 00 0f 8c 42 03 00 00 48 83 7c 24 20 01 0f 85 ad 01 00 00 48 83 3c 24 01 0f 84 ee 00 00 00 48 83 3c 24 02 0f 85 97 01 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 5c 24 10 4d 8b 0b 4d 8b 53 08 48 83 ea 20 0f 8c 89 00 00 00 c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c4 c1 79 fd 00 c4 c1 71 fd 48 10 c4 c1 69 fd 50 20 c4 c1 61 fd 58 30 c4 c1 79 f9 01 c4 c1 71 f9 49 10 c4 c1 69 f9 51 20 c4 c1 61 f9 59 30 c4 c1 79 f9 02 c4 c1 71 f9 4a 10 c4 c1 69 f9 52 20 c4 c1 61 f9 5a 30 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 48 83 c0 40 48 83 c1 40 49 83 c0 40 49 83 c1 40 49 83 c2 40 48 83 ea 20 0f 8d 77 ff ff ff 48 83 c2 20 0f 84 6b 02 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 45 2b 1a 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 49 83 c2 02 48 ff ca 75 d3 e9 39 02 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 4c 24 10 4d 8b 09 48 83 ea 20 7c 6a c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c4 c1 79 fd 00 c4 c1 71 fd 48 10 c4 c1 69 fd 50 20 c4 c1 61 fd 58 30 c4 c1 79 f9 01 c4 c1 71 f9 49 10 c4 c1 69 f9 51 20 c4 c1 61 f9 59 30 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 48 83 c0 40 48 83 c1 40 49 83 c0 40 49 83 c1 40 48 83 ea 20 7d 96 48 83 c2 20 0f 84 af 01 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 48 ff ca 75 db e9 85 01 00 00 45 31 db 48 83 fa 40 0f 8c 0e 01 00 00 48 83 fa 40 0f 8c 04 01 00 00 c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 51 20 c5 fa 6f 59 30 c5 fa 6f 61 40 c5 fa 6f 69 50 c5 fa 6f 71 60 c5 fa 6f 79 70 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 3e 4d 8b 10 4d 01 da c4 c1 79 fd 02 c4 c1 71 fd 4a 10 c4 c1 69 fd 52 20 c4 c1 61 fd 5a 30 c4 c1 59 fd 62 40 c4 c1 51 fd 6a 50 c4 c1 49 fd 72 60 c4 c1 41 fd 7a 70 49 83 c0 08 49 ff c9 75 c2 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3e 4d 8b 10 4d 01 da c4 c1 79 f9 02 c4 c1 71 f9 4a 10 c4 c1 69 f9 52 20 c4 c1 61 f9 5a 30 c4 c1 59 f9 62 40 c4 c1 51 f9 6a 50 c4 c1 49 f9 72 60 c4 c1 41 f9 7a 70 49 83 c0 08 49 ff c9 75 c2 c5 fa 7f 00 c5 fa 7f 48 10 c5 fa 7f 50 20 c5 fa 7f 58 30 c5 fa 7f 60 40 c5 fa 7f 68 50 c5 fa 7f 70 60 c5 fa 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 f2 fe ff ff 48 85 d2 74 65 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 83 c3 02 48 ff 4c 24 40 75 a0 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70' end
+        Y.simd_call_x64('satir_i16_avx',satir_i16_avx,e,112);return
+      end
+      if not arm and instruction=='sse2' then
+        local satir_i16_sse2='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 2e 04 00 00 48 83 7c 24 20 00 0f 8c 22 04 00 00 48 83 3c 24 00 0f 8c 17 04 00 00 48 83 7c 24 20 01 0f 85 05 02 00 00 48 83 3c 24 01 0f 84 1e 01 00 00 48 83 3c 24 02 0f 85 ef 01 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 5c 24 10 4d 8b 0b 4d 8b 53 08 48 83 ea 20 0f 8c b9 00 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 41 0f 6f 20 66 0f fd c4 f3 41 0f 6f 60 10 66 0f fd cc f3 41 0f 6f 60 20 66 0f fd d4 f3 41 0f 6f 60 30 66 0f fd dc f3 41 0f 6f 21 66 0f f9 c4 f3 41 0f 6f 61 10 66 0f f9 cc f3 41 0f 6f 61 20 66 0f f9 d4 f3 41 0f 6f 61 30 66 0f f9 dc f3 41 0f 6f 22 66 0f f9 c4 f3 41 0f 6f 62 10 66 0f f9 cc f3 41 0f 6f 62 20 66 0f f9 d4 f3 41 0f 6f 62 30 66 0f f9 dc f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 48 83 c0 40 48 83 c1 40 49 83 c0 40 49 83 c1 40 49 83 c2 40 48 83 ea 20 0f 8d 47 ff ff ff 48 83 c2 20 0f 84 10 03 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 45 2b 1a 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 49 83 c2 02 48 ff ca 75 d3 e9 de 02 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 4c 24 10 4d 8b 09 48 83 ea 20 0f 8c 8e 00 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 41 0f 6f 20 66 0f fd c4 f3 41 0f 6f 60 10 66 0f fd cc f3 41 0f 6f 60 20 66 0f fd d4 f3 41 0f 6f 60 30 66 0f fd dc f3 41 0f 6f 21 66 0f f9 c4 f3 41 0f 6f 61 10 66 0f f9 cc f3 41 0f 6f 61 20 66 0f f9 d4 f3 41 0f 6f 61 30 66 0f f9 dc f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 48 83 c0 40 48 83 c1 40 49 83 c0 40 49 83 c1 40 48 83 ea 20 0f 8d 72 ff ff ff 48 83 c2 20 0f 84 2c 02 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 48 ff ca 75 db e9 02 02 00 00 45 31 db 48 83 fa 40 0f 8c 8b 01 00 00 48 83 ec 30 f3 0f 7f 34 24 f3 0f 7f 7c 24 10 f3 44 0f 7f 44 24 20 48 83 fa 40 0f 8c 55 01 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 0f 6f 61 40 f3 0f 6f 69 50 f3 0f 6f 71 60 f3 0f 6f 79 70 4c 8b 44 24 60 4c 8b 4c 24 50 4d 85 c9 74 66 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 41 0f fd c0 f3 45 0f 6f 42 10 66 41 0f fd c8 f3 45 0f 6f 42 20 66 41 0f fd d0 f3 45 0f 6f 42 30 66 41 0f fd d8 f3 45 0f 6f 42 40 66 41 0f fd e0 f3 45 0f 6f 42 50 66 41 0f fd e8 f3 45 0f 6f 42 60 66 41 0f fd f0 f3 45 0f 6f 42 70 66 41 0f fd f8 49 83 c0 08 49 ff c9 75 9a 4c 8b 44 24 40 4c 8b 4c 24 30 4d 85 c9 74 66 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 41 0f f9 c0 f3 45 0f 6f 42 10 66 41 0f f9 c8 f3 45 0f 6f 42 20 66 41 0f f9 d0 f3 45 0f 6f 42 30 66 41 0f f9 d8 f3 45 0f 6f 42 40 66 41 0f f9 e0 f3 45 0f 6f 42 50 66 41 0f f9 e8 f3 45 0f 6f 42 60 66 41 0f f9 f0 f3 45 0f 6f 42 70 66 41 0f f9 f8 49 83 c0 08 49 ff c9 75 9a f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 f3 0f 7f 60 40 f3 0f 7f 68 50 f3 0f 7f 70 60 f3 0f 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 a1 fe ff ff f3 0f 6f 34 24 f3 0f 6f 7c 24 10 f3 44 0f 6f 44 24 20 48 83 c4 30 48 85 d2 74 65 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 83 c3 02 48 ff 4c 24 40 75 a0 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 83 c4 70'
+        if not windows then satir_i16_sse2='48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 01 04 00 00 48 83 7c 24 20 00 0f 8c f5 03 00 00 48 83 3c 24 00 0f 8c ea 03 00 00 48 83 7c 24 20 01 0f 85 05 02 00 00 48 83 3c 24 01 0f 84 1e 01 00 00 48 83 3c 24 02 0f 85 ef 01 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 5c 24 10 4d 8b 0b 4d 8b 53 08 48 83 ea 20 0f 8c b9 00 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 41 0f 6f 20 66 0f fd c4 f3 41 0f 6f 60 10 66 0f fd cc f3 41 0f 6f 60 20 66 0f fd d4 f3 41 0f 6f 60 30 66 0f fd dc f3 41 0f 6f 21 66 0f f9 c4 f3 41 0f 6f 61 10 66 0f f9 cc f3 41 0f 6f 61 20 66 0f f9 d4 f3 41 0f 6f 61 30 66 0f f9 dc f3 41 0f 6f 22 66 0f f9 c4 f3 41 0f 6f 62 10 66 0f f9 cc f3 41 0f 6f 62 20 66 0f f9 d4 f3 41 0f 6f 62 30 66 0f f9 dc f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 48 83 c0 40 48 83 c1 40 49 83 c0 40 49 83 c1 40 49 83 c2 40 48 83 ea 20 0f 8d 47 ff ff ff 48 83 c2 20 0f 84 e3 02 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 45 2b 1a 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 49 83 c2 02 48 ff ca 75 d3 e9 b1 02 00 00 4c 8b 44 24 30 4d 8b 00 4c 8b 4c 24 10 4d 8b 09 48 83 ea 20 0f 8c 8e 00 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 41 0f 6f 20 66 0f fd c4 f3 41 0f 6f 60 10 66 0f fd cc f3 41 0f 6f 60 20 66 0f fd d4 f3 41 0f 6f 60 30 66 0f fd dc f3 41 0f 6f 21 66 0f f9 c4 f3 41 0f 6f 61 10 66 0f f9 cc f3 41 0f 6f 61 20 66 0f f9 d4 f3 41 0f 6f 61 30 66 0f f9 dc f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 48 83 c0 40 48 83 c1 40 49 83 c0 40 49 83 c1 40 48 83 ea 20 0f 8d 72 ff ff ff 48 83 c2 20 0f 84 ff 01 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 48 ff ca 75 db e9 d5 01 00 00 45 31 db 48 83 fa 40 0f 8c 5e 01 00 00 48 83 fa 40 0f 8c 54 01 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 51 20 f3 0f 6f 59 30 f3 0f 6f 61 40 f3 0f 6f 69 50 f3 0f 6f 71 60 f3 0f 6f 79 70 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 66 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 41 0f fd c0 f3 45 0f 6f 42 10 66 41 0f fd c8 f3 45 0f 6f 42 20 66 41 0f fd d0 f3 45 0f 6f 42 30 66 41 0f fd d8 f3 45 0f 6f 42 40 66 41 0f fd e0 f3 45 0f 6f 42 50 66 41 0f fd e8 f3 45 0f 6f 42 60 66 41 0f fd f0 f3 45 0f 6f 42 70 66 41 0f fd f8 49 83 c0 08 49 ff c9 75 9a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 66 4d 8b 10 4d 01 da f3 45 0f 6f 02 66 41 0f f9 c0 f3 45 0f 6f 42 10 66 41 0f f9 c8 f3 45 0f 6f 42 20 66 41 0f f9 d0 f3 45 0f 6f 42 30 66 41 0f f9 d8 f3 45 0f 6f 42 40 66 41 0f f9 e0 f3 45 0f 6f 42 50 66 41 0f f9 e8 f3 45 0f 6f 42 60 66 41 0f f9 f0 f3 45 0f 6f 42 70 66 41 0f f9 f8 49 83 c0 08 49 ff c9 75 9a f3 0f 7f 00 f3 0f 7f 48 10 f3 0f 7f 50 20 f3 0f 7f 58 30 f3 0f 7f 60 40 f3 0f 7f 68 50 f3 0f 7f 70 60 f3 0f 7f 78 70 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 a2 fe ff ff 48 85 d2 74 65 48 89 54 24 40 44 0f b7 09 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 01 d1 49 83 c0 08 49 ff ca 75 ec 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 14 49 8b 10 42 0f b7 14 1a 41 29 d1 49 83 c0 08 49 ff ca 75 ec 66 44 89 08 48 83 c0 02 48 83 c1 02 49 83 c3 02 48 ff 4c 24 40 75 a0 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 83 c4 70' end
+        Y.simd_call_x64('satir_i16_sse2',satir_i16_sse2,e,112);return
       end
       if not arm and (instruction=='avx2' or instruction=='avx512') then
-        Y.args_push(e)
 
-        local satir_i16_avx2='48 81 7c 24 40 80 00 00 00 0f 8c 8c 01 00 00 48 83 7c 24 20 00 0f 8c 80 01 00 00 48 83 3c 24 00 0f 8c 75 01 00 00 48 83 ec 20 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 48 8b 84 24 80 00 00 00 48 8b 4c 24 70 48 8b 54 24 60 45 31 db c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 50 4c 8b 4c 24 40 4d 85 c9 74 4a 4d 8b 10 4d 01 da c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 c4 c1 5d fd a2 80 00 00 00 c4 c1 55 fd aa a0 00 00 00 c4 c1 4d fd b2 c0 00 00 00 c4 c1 45 fd ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b6 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 4a 4d 8b 10 4d 01 da c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c4 c1 5d f9 a2 80 00 00 00 c4 c1 55 f9 aa a0 00 00 00 c4 c1 4d f9 b2 c0 00 00 00 c4 c1 45 f9 ba e0 00 00 00 49 83 c0 08 49 ff c9 75 b6 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 00 01 00 00 48 81 ea 80 00 00 00 48 81 fa 80 00 00 00 0f 8d c0 fe ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 48 83 c4 20 eb 32 48 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 48 85 d2 0f 8c 4e 01 00 00 48 83 7c 24 20 00 0f 8c 42 01 00 00 48 83 3c 24 00 0f 8c 37 01 00 00 4d 31 db 48 83 fa 40 0f 8c ac 00 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 26 4d 8b 10 4d 01 da c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 49 83 c0 08 49 ff c9 75 da 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 26 4d 8b 10 4d 01 da c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 49 83 c0 08 49 ff c9 75 da c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 4a ff ff ff 48 85 d2 74 75 48 8b 4c 24 50 46 0f b7 0c 19 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 1d c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 41 01 c9 49 83 c0 08 49 ff ca 75 e3 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 20 c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 44 29 c9 41 89 c9 49 83 c0 08 49 ff ca 75 e0 66 44 89 08 48 83 c0 02 49 83 c3 02 48 ff ca eb 86 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
-        hex(satir_i16_avx2);if wide_done then mark(wide_done) end;return
+        local satir_i16_avx2='48 8b 54 24 40 48 85 d2 0f 8c 6b 05 00 00 48 83 7c 24 20 00 0f 8c 5f 05 00 00 48 83 3c 24 00 0f 8c 54 05 00 00 48 83 7c 24 20 01 0f 85 4a 02 00 00 48 83 3c 24 01 0f 84 3f 01 00 00 48 83 3c 24 02 0f 85 34 02 00 00 48 8b 44 24 60 48 8b 4c 24 50 4c 8b 44 24 30 4d 8b 00 4c 8b 5c 24 10 4d 8b 0b 4d 8b 53 08 48 83 ea 40 0f 8c d0 00 00 00 48 81 fa 00 01 00 00 7c 30 41 0f 18 88 00 02 00 00 41 0f 18 88 40 02 00 00 41 0f 18 89 00 02 00 00 41 0f 18 89 40 02 00 00 41 0f 18 8a 00 02 00 00 41 0f 18 8a 40 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c4 c1 7d fd 00 c4 c1 75 fd 48 20 c4 c1 6d fd 50 40 c4 c1 65 fd 58 60 c4 c1 7d f9 01 c4 c1 75 f9 49 20 c4 c1 6d f9 51 40 c4 c1 65 f9 59 60 c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c0 80 00 00 00 49 81 c1 80 00 00 00 49 81 c2 80 00 00 00 48 83 ea 40 0f 8d 30 ff ff ff 48 83 c2 40 0f 84 2c 04 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 45 2b 1a 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 49 83 c2 02 48 ff ca 75 d3 e9 fa 03 00 00 48 8b 44 24 60 48 8b 4c 24 50 4c 8b 44 24 30 4d 8b 00 4c 8b 4c 24 10 4d 8b 09 48 83 ea 40 0f 8c a2 00 00 00 48 81 fa 00 01 00 00 7c 20 41 0f 18 88 00 02 00 00 41 0f 18 88 40 02 00 00 41 0f 18 89 00 02 00 00 41 0f 18 89 40 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c4 c1 7d fd 00 c4 c1 75 fd 48 20 c4 c1 6d fd 50 40 c4 c1 65 fd 58 60 c4 c1 7d f9 01 c4 c1 75 f9 49 20 c4 c1 6d f9 51 40 c4 c1 65 f9 59 60 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c0 80 00 00 00 49 81 c1 80 00 00 00 48 83 ea 40 0f 8d 5e ff ff ff 48 83 c2 40 0f 84 2a 03 00 00 44 0f b7 11 45 0f b7 18 45 01 da 45 0f b7 19 45 29 da 66 44 89 10 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 48 ff ca 75 d5 e9 fa 02 00 00 48 81 fa 80 00 00 00 0f 8c b0 01 00 00 48 83 ec 20 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 48 8b 84 24 80 00 00 00 48 8b 4c 24 70 45 31 db c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 50 4c 8b 4c 24 40 4d 85 c9 74 6a 4d 8b 10 4d 01 da 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 c4 c1 5d fd a2 80 00 00 00 c4 c1 55 fd aa a0 00 00 00 c4 c1 4d fd b2 c0 00 00 00 c4 c1 45 fd ba e0 00 00 00 49 83 c0 08 49 ff c9 75 96 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 6a 4d 8b 10 4d 01 da 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c4 c1 5d f9 a2 80 00 00 00 c4 c1 55 f9 aa a0 00 00 00 c4 c1 4d f9 b2 c0 00 00 00 c4 c1 45 f9 ba e0 00 00 00 49 83 c0 08 49 ff c9 75 96 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 00 01 00 00 48 81 ea 80 00 00 00 48 81 fa 80 00 00 00 0f 8d 80 fe ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 48 83 c4 20 eb 0d 48 8b 44 24 60 48 8b 4c 24 50 45 31 db 48 83 fa 40 0f 8c ac 00 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 26 4d 8b 10 4d 01 da c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 49 83 c0 08 49 ff c9 75 da 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 26 4d 8b 10 4d 01 da c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 49 83 c0 08 49 ff c9 75 da c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 4a ff ff ff 48 85 d2 74 75 48 8b 4c 24 50 46 0f b7 0c 19 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 1d c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 41 01 c9 49 83 c0 08 49 ff ca 75 e3 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 20 c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 44 29 c9 41 89 c9 49 83 c0 08 49 ff ca 75 e0 66 44 89 08 48 83 c0 02 49 83 c3 02 48 ff ca eb 86 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
+        if not windows then satir_i16_avx2='48 8b 54 24 40 48 85 d2 0f 8c 49 05 00 00 48 83 7c 24 20 00 0f 8c 3d 05 00 00 48 83 3c 24 00 0f 8c 32 05 00 00 48 83 7c 24 20 01 0f 85 4a 02 00 00 48 83 3c 24 01 0f 84 3f 01 00 00 48 83 3c 24 02 0f 85 34 02 00 00 48 8b 44 24 60 48 8b 4c 24 50 4c 8b 44 24 30 4d 8b 00 4c 8b 5c 24 10 4d 8b 0b 4d 8b 53 08 48 83 ea 40 0f 8c d0 00 00 00 48 81 fa 00 01 00 00 7c 30 41 0f 18 88 00 02 00 00 41 0f 18 88 40 02 00 00 41 0f 18 89 00 02 00 00 41 0f 18 89 40 02 00 00 41 0f 18 8a 00 02 00 00 41 0f 18 8a 40 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c4 c1 7d fd 00 c4 c1 75 fd 48 20 c4 c1 6d fd 50 40 c4 c1 65 fd 58 60 c4 c1 7d f9 01 c4 c1 75 f9 49 20 c4 c1 6d f9 51 40 c4 c1 65 f9 59 60 c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c0 80 00 00 00 49 81 c1 80 00 00 00 49 81 c2 80 00 00 00 48 83 ea 40 0f 8d 30 ff ff ff 48 83 c2 40 0f 84 0a 04 00 00 44 0f b7 19 66 45 03 18 66 45 2b 19 66 45 2b 1a 66 44 89 18 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 49 83 c2 02 48 ff ca 75 d3 e9 d8 03 00 00 48 8b 44 24 60 48 8b 4c 24 50 4c 8b 44 24 30 4d 8b 00 4c 8b 4c 24 10 4d 8b 09 48 83 ea 40 0f 8c a2 00 00 00 48 81 fa 00 01 00 00 7c 20 41 0f 18 88 00 02 00 00 41 0f 18 88 40 02 00 00 41 0f 18 89 00 02 00 00 41 0f 18 89 40 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c4 c1 7d fd 00 c4 c1 75 fd 48 20 c4 c1 6d fd 50 40 c4 c1 65 fd 58 60 c4 c1 7d f9 01 c4 c1 75 f9 49 20 c4 c1 6d f9 51 40 c4 c1 65 f9 59 60 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c0 80 00 00 00 49 81 c1 80 00 00 00 48 83 ea 40 0f 8d 5e ff ff ff 48 83 c2 40 0f 84 08 03 00 00 44 0f b7 11 45 0f b7 18 45 01 da 45 0f b7 19 45 29 da 66 44 89 10 48 83 c0 02 48 83 c1 02 49 83 c0 02 49 83 c1 02 48 ff ca 75 d5 e9 d8 02 00 00 48 81 fa 80 00 00 00 0f 8c 8e 01 00 00 48 8b 44 24 60 48 8b 4c 24 50 45 31 db c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 fe 6f a1 80 00 00 00 c5 fe 6f a9 a0 00 00 00 c5 fe 6f b1 c0 00 00 00 c5 fe 6f b9 e0 00 00 00 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 6a 4d 8b 10 4d 01 da 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 c4 c1 5d fd a2 80 00 00 00 c4 c1 55 fd aa a0 00 00 00 c4 c1 4d fd b2 c0 00 00 00 c4 c1 45 fd ba e0 00 00 00 49 83 c0 08 49 ff c9 75 96 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 6a 4d 8b 10 4d 01 da 41 0f 18 8a 00 01 00 00 41 0f 18 8a 40 01 00 00 41 0f 18 8a 80 01 00 00 41 0f 18 8a c0 01 00 00 c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 c4 c1 5d f9 a2 80 00 00 00 c4 c1 55 f9 aa a0 00 00 00 c4 c1 4d f9 b2 c0 00 00 00 c4 c1 45 f9 ba e0 00 00 00 49 83 c0 08 49 ff c9 75 96 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fe 7f a0 80 00 00 00 c5 fe 7f a8 a0 00 00 00 c5 fe 7f b0 c0 00 00 00 c5 fe 7f b8 e0 00 00 00 48 05 00 01 00 00 48 81 c1 00 01 00 00 49 81 c3 00 01 00 00 48 81 ea 80 00 00 00 48 81 fa 80 00 00 00 0f 8d 81 fe ff ff eb 0d 48 8b 44 24 60 48 8b 4c 24 50 45 31 db 48 83 fa 40 0f 8c ac 00 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 4c 8b 44 24 30 4c 8b 4c 24 20 4d 85 c9 74 26 4d 8b 10 4d 01 da c4 c1 7d fd 02 c4 c1 75 fd 4a 20 c4 c1 6d fd 52 40 c4 c1 65 fd 5a 60 49 83 c0 08 49 ff c9 75 da 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 26 4d 8b 10 4d 01 da c4 c1 7d f9 02 c4 c1 75 f9 4a 20 c4 c1 6d f9 52 40 c4 c1 65 f9 5a 60 49 83 c0 08 49 ff c9 75 da c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 48 05 80 00 00 00 48 81 c1 80 00 00 00 49 81 c3 80 00 00 00 48 83 ea 40 e9 4a ff ff ff 48 85 d2 74 75 48 8b 4c 24 50 46 0f b7 0c 19 4c 8b 44 24 30 4c 8b 54 24 20 4d 85 d2 74 1d c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 41 01 c9 49 83 c0 08 49 ff ca 75 e3 4c 8b 44 24 10 4c 8b 14 24 4d 85 d2 74 20 c4 c1 79 6e e9 49 8b 08 46 0f b7 0c 19 c5 f9 7e e9 44 29 c9 41 89 c9 49 83 c0 08 49 ff ca 75 e0 66 44 89 08 48 83 c0 02 49 83 c3 02 48 ff ca eb 86 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70' end
+        Y.simd_call_x64('satir_i16_avx2',satir_i16_avx2,e,112);if wide_done then mark(wide_done) end;return
       end
       if arm and instruction=='neon' then
         if not e.yb_hazir then
           Y.args_push(e)
           for r=#e[3]-1,0,-1 do pop(r) end
         end
-        local rows_neon='5f 00 00 f1 cb 13 00 54 9f 00 00 f1 8b 13 00 54 df 00 00 f1 4b 13 00 54 07 00 80 d2 5f 00 02 f1 8b 0a 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad e8 03 03 aa e9 03 04 aa a9 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 10 86 60 4e 31 86 61 4e 40 05 41 ad 52 86 60 4e 73 86 61 4e 40 05 42 ad 94 86 60 4e b5 86 61 4e 40 05 43 ad d6 86 60 4e f7 86 61 4e 40 05 44 ad 18 87 60 4e 39 87 61 4e 40 05 45 ad 5a 87 60 4e 7b 87 61 4e 40 05 46 ad 9c 87 60 4e bd 87 61 4e 40 05 47 ad de 87 60 4e ff 87 61 4e 29 05 00 f1 a1 fc ff 54 e8 03 05 aa e9 03 06 aa a9 03 00 b4 0a 85 40 f8 4a 01 07 8b 40 05 40 ad 10 86 60 6e 31 86 61 6e 40 05 41 ad 52 86 60 6e 73 86 61 6e 40 05 42 ad 94 86 60 6e b5 86 61 6e 40 05 43 ad d6 86 60 6e f7 86 61 6e 40 05 44 ad 18 87 60 6e 39 87 61 6e 40 05 45 ad 5a 87 60 6e 7b 87 61 6e 40 05 46 ad 9c 87 60 6e bd 87 61 6e 40 05 47 ad de 87 60 6e ff 87 61 6e 29 05 00 f1 a1 fc ff 54 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 04 91 21 00 04 91 e7 00 04 91 42 00 02 d1 ac ff ff 17 5f 00 01 f1 4b 05 00 54 30 24 df 4c 34 24 df 4c e8 03 03 aa e9 03 04 aa e9 01 00 b4 0a 85 40 f8 4a 01 07 8b 40 25 df 4c 44 25 40 4c 10 86 60 4e 31 86 61 4e 52 86 62 4e 73 86 63 4e 94 86 64 4e b5 86 65 4e d6 86 66 4e f7 86 67 4e 29 05 00 f1 61 fe ff 54 e8 03 05 aa e9 03 06 aa e9 01 00 b4 0a 85 40 f8 4a 01 07 8b 40 25 df 4c 44 25 40 4c 10 86 60 6e 31 86 61 6e 52 86 62 6e 73 86 63 6e 94 86 64 6e b5 86 65 6e d6 86 66 6e f7 86 67 6e 29 05 00 f1 61 fe ff 54 10 24 9f 4c 14 24 9f 4c e7 00 02 91 42 00 01 d1 d6 ff ff 17 c2 02 00 b4 2b 24 40 78 e8 03 03 aa e9 03 04 aa c9 00 00 b4 0a 85 40 f8 4c 69 67 78 6b 01 0c 0b 29 05 00 f1 81 ff ff 54 e8 03 05 aa e9 03 06 aa c9 00 00 b4 0a 85 40 f8 4c 69 67 78 6b 01 0c 4b 29 05 00 f1 81 ff ff 54 0b 24 00 78 e7 08 00 91 42 04 00 d1 eb ff ff 17 00 00 80 d2 02 00 00 14 00 00 80 92'
-        if Y.cekirdek_hiza>0 then local d=(-#code)%Y.cekirdek_hiza; for _=1,d//4 do u32(0xd503201f) end end
-        hex(rows_neon);return
+        local rows_neon='5f 00 00 f1 8b 47 00 54 9f 00 00 f1 4b 47 00 54 df 00 00 f1 0b 47 00 54 9f 04 00 f1 e1 24 00 54 df 04 00 f1 00 15 00 54 df 08 00 f1 61 24 00 54 68 00 40 f9 a9 28 40 a9 42 00 02 f1 0b 0c 00 54 30 44 40 ad 00 05 40 ad 22 0d 40 ad 44 15 40 ad 10 86 60 4e 31 86 61 4e 42 84 64 4e 63 84 65 4e 10 86 62 6e 31 86 63 6e 10 44 00 ad 32 4c 41 ad 00 05 41 ad 22 0d 41 ad 44 15 41 ad 52 86 60 4e 73 86 61 4e 42 84 64 4e 63 84 65 4e 52 86 62 6e 73 86 63 6e 12 4c 01 ad 34 54 42 ad 00 05 42 ad 22 0d 42 ad 44 15 42 ad 94 86 60 4e b5 86 61 4e 42 84 64 4e 63 84 65 4e 94 86 62 6e b5 86 63 6e 14 54 02 ad 36 5c 43 ad 00 05 43 ad 22 0d 43 ad 44 15 43 ad d6 86 60 4e f7 86 61 4e 42 84 64 4e 63 84 65 4e d6 86 62 6e f7 86 63 6e 16 5c 03 ad 30 44 44 ad 00 05 44 ad 22 0d 44 ad 44 15 44 ad 10 86 60 4e 31 86 61 4e 42 84 64 4e 63 84 65 4e 10 86 62 6e 31 86 63 6e 10 44 04 ad 32 4c 45 ad 00 05 45 ad 22 0d 45 ad 44 15 45 ad 52 86 60 4e 73 86 61 4e 42 84 64 4e 63 84 65 4e 52 86 62 6e 73 86 63 6e 12 4c 05 ad 34 54 46 ad 00 05 46 ad 22 0d 46 ad 44 15 46 ad 94 86 60 4e b5 86 61 4e 42 84 64 4e 63 84 65 4e 94 86 62 6e b5 86 63 6e 14 54 06 ad 36 5c 47 ad 00 05 47 ad 22 0d 47 ad 44 15 47 ad d6 86 60 4e f7 86 61 4e 42 84 64 4e 63 84 65 4e d6 86 62 6e f7 86 63 6e 16 5c 07 ad 00 00 04 91 21 00 04 91 08 01 04 91 29 01 04 91 4a 01 04 91 42 00 02 f1 4a f4 ff 54 42 00 02 b1 60 39 00 54 5f 00 01 f1 8b 06 00 54 30 44 40 ad 00 05 40 ad 22 0d 40 ad 44 15 40 ad 10 86 60 4e 31 86 61 4e 42 84 64 4e 63 84 65 4e 10 86 62 6e 31 86 63 6e 10 44 00 ad 32 4c 41 ad 00 05 41 ad 22 0d 41 ad 44 15 41 ad 52 86 60 4e 73 86 61 4e 42 84 64 4e 63 84 65 4e 52 86 62 6e 73 86 63 6e 12 4c 01 ad 34 54 42 ad 00 05 42 ad 22 0d 42 ad 44 15 42 ad 94 86 60 4e b5 86 61 4e 42 84 64 4e 63 84 65 4e 94 86 62 6e b5 86 63 6e 14 54 02 ad 36 5c 43 ad 00 05 43 ad 22 0d 43 ad 44 15 43 ad d6 86 60 4e f7 86 61 4e 42 84 64 4e 63 84 65 4e d6 86 62 6e f7 86 63 6e 16 5c 03 ad 00 00 02 91 21 00 02 91 08 01 02 91 29 01 02 91 4a 01 02 91 42 00 01 f1 c0 32 00 54 2b 24 40 78 0c 25 40 78 6b 01 0c 0b 2c 25 40 78 6b 01 0c 4b 4c 25 40 78 6b 01 0c 4b 0b 24 00 78 42 04 00 f1 e1 fe ff 54 8b 01 00 14 68 00 40 f9 a9 00 40 f9 42 00 02 f1 eb 08 00 54 30 44 40 ad 00 05 40 ad 22 0d 40 ad 32 4c 41 ad 04 15 41 ad 26 1d 41 ad 10 86 60 4e 31 86 61 4e 52 86 64 4e 73 86 65 4e 10 86 62 6e 31 86 63 6e 52 86 66 6e 73 86 67 6e 10 44 00 ad 12 4c 01 ad 34 54 42 ad 00 05 42 ad 22 0d 42 ad 36 5c 43 ad 04 15 43 ad 26 1d 43 ad 94 86 60 4e b5 86 61 4e d6 86 64 4e f7 86 65 4e 94 86 62 6e b5 86 63 6e d6 86 66 6e f7 86 67 6e 14 54 02 ad 16 5c 03 ad 30 44 44 ad 00 05 44 ad 22 0d 44 ad 32 4c 45 ad 04 15 45 ad 26 1d 45 ad 10 86 60 4e 31 86 61 4e 52 86 64 4e 73 86 65 4e 10 86 62 6e 31 86 63 6e 52 86 66 6e 73 86 67 6e 10 44 04 ad 12 4c 05 ad 34 54 46 ad 00 05 46 ad 22 0d 46 ad 36 5c 47 ad 04 15 47 ad 26 1d 47 ad 94 86 60 4e b5 86 61 4e d6 86 64 4e f7 86 65 4e 94 86 62 6e b5 86 63 6e d6 86 66 6e f7 86 67 6e 14 54 06 ad 16 5c 07 ad 00 00 04 91 21 00 04 91 08 01 04 91 29 01 04 91 42 00 02 f1 6a f7 ff 54 42 00 02 b1 e0 27 00 54 5f 00 01 f1 eb 04 00 54 30 44 40 ad 00 05 40 ad 22 0d 40 ad 32 4c 41 ad 04 15 41 ad 26 1d 41 ad 10 86 60 4e 31 86 61 4e 52 86 64 4e 73 86 65 4e 10 86 62 6e 31 86 63 6e 52 86 66 6e 73 86 67 6e 10 44 00 ad 12 4c 01 ad 34 54 42 ad 00 05 42 ad 22 0d 42 ad 36 5c 43 ad 04 15 43 ad 26 1d 43 ad 94 86 60 4e b5 86 61 4e d6 86 64 4e f7 86 65 4e 94 86 62 6e b5 86 63 6e d6 86 66 6e f7 86 67 6e 14 54 02 ad 16 5c 03 ad 00 00 02 91 21 00 02 91 08 01 02 91 29 01 02 91 42 00 01 f1 e0 22 00 54 2a 24 40 78 0b 25 40 78 2c 25 40 78 4a 01 0b 0b 4a 01 0c 4b 0a 24 00 78 42 04 00 f1 21 ff ff 54 0e 01 00 14 07 00 80 d2 5f 00 02 f1 4b 19 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad e8 03 03 aa 89 08 00 f1 4b 07 00 54 0a 2d c1 a8 4a 01 07 8b 6b 01 07 8b 40 81 80 f9 40 c1 80 f9 60 81 80 f9 60 c1 80 f9 40 05 40 ad 64 15 40 ad 42 0d 41 ad 66 1d 41 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 10 86 60 4e 31 86 61 4e 52 86 62 4e 73 86 63 4e 40 05 42 ad 64 15 42 ad 42 0d 43 ad 66 1d 43 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 94 86 60 4e b5 86 61 4e d6 86 62 4e f7 86 63 4e 40 05 44 ad 64 15 44 ad 42 0d 45 ad 66 1d 45 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 18 87 60 4e 39 87 61 4e 5a 87 62 4e 7b 87 63 4e 40 05 46 ad 64 15 46 ad 42 0d 47 ad 66 1d 47 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 9c 87 60 4e bd 87 61 4e de 87 62 4e ff 87 63 4e 29 09 00 f1 0a f9 ff 54 3f 05 00 b1 a1 03 00 54 0a 01 40 f9 4a 01 07 8b 40 81 80 f9 40 c1 80 f9 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 86 60 4e 31 86 61 4e 52 86 62 4e 73 86 63 4e 94 86 64 4e b5 86 65 4e d6 86 66 4e f7 86 67 4e 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 18 87 60 4e 39 87 61 4e 5a 87 62 4e 7b 87 63 4e 9c 87 64 4e bd 87 65 4e de 87 66 4e ff 87 67 4e e8 03 05 aa c9 08 00 f1 4b 07 00 54 0a 2d c1 a8 4a 01 07 8b 6b 01 07 8b 40 81 80 f9 40 c1 80 f9 60 81 80 f9 60 c1 80 f9 40 05 40 ad 64 15 40 ad 42 0d 41 ad 66 1d 41 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 10 86 60 6e 31 86 61 6e 52 86 62 6e 73 86 63 6e 40 05 42 ad 64 15 42 ad 42 0d 43 ad 66 1d 43 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 94 86 60 6e b5 86 61 6e d6 86 62 6e f7 86 63 6e 40 05 44 ad 64 15 44 ad 42 0d 45 ad 66 1d 45 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 18 87 60 6e 39 87 61 6e 5a 87 62 6e 7b 87 63 6e 40 05 46 ad 64 15 46 ad 42 0d 47 ad 66 1d 47 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 9c 87 60 6e bd 87 61 6e de 87 62 6e ff 87 63 6e 29 09 00 f1 0a f9 ff 54 3f 05 00 b1 a1 03 00 54 0a 01 40 f9 4a 01 07 8b 40 81 80 f9 40 c1 80 f9 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 86 60 6e 31 86 61 6e 52 86 62 6e 73 86 63 6e 94 86 64 6e b5 86 65 6e d6 86 66 6e f7 86 67 6e 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 18 87 60 6e 39 87 61 6e 5a 87 62 6e 7b 87 63 6e 9c 87 64 6e bd 87 65 6e de 87 66 6e ff 87 67 6e 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 04 91 21 00 04 91 e7 00 04 91 42 00 02 d1 36 ff ff 17 5f 00 01 f1 4b 05 00 54 30 24 df 4c 34 24 df 4c e8 03 03 aa e9 03 04 aa e9 01 00 b4 0a 85 40 f8 4a 01 07 8b 40 25 df 4c 44 25 40 4c 10 86 60 4e 31 86 61 4e 52 86 62 4e 73 86 63 4e 94 86 64 4e b5 86 65 4e d6 86 66 4e f7 86 67 4e 29 05 00 f1 61 fe ff 54 e8 03 05 aa e9 03 06 aa e9 01 00 b4 0a 85 40 f8 4a 01 07 8b 40 25 df 4c 44 25 40 4c 10 86 60 6e 31 86 61 6e 52 86 62 6e 73 86 63 6e 94 86 64 6e b5 86 65 6e d6 86 66 6e f7 86 67 6e 29 05 00 f1 61 fe ff 54 10 24 9f 4c 14 24 9f 4c e7 00 02 91 42 00 01 d1 d6 ff ff 17 c2 02 00 b4 2b 24 40 78 e8 03 03 aa e9 03 04 aa c9 00 00 b4 0a 85 40 f8 4c 69 67 78 6b 01 0c 0b 29 05 00 f1 81 ff ff 54 e8 03 05 aa e9 03 06 aa c9 00 00 b4 0a 85 40 f8 4c 69 67 78 6b 01 0c 4b 29 05 00 f1 81 ff ff 54 0b 24 00 78 e7 08 00 91 42 04 00 d1 eb ff ff 17 00 00 80 d2 02 00 00 14 00 00 80 92'
+        if linux then rows_neon='5f 00 00 f1 8b 4a 00 54 9f 00 00 f1 4b 4a 00 54 df 00 00 f1 0b 4a 00 54 9f 04 00 f1 e1 27 00 54 df 04 00 f1 c0 16 00 54 df 08 00 f1 61 27 00 54 68 00 40 f9 a9 28 40 a9 42 00 02 f1 cb 0d 00 54 5f 00 04 f1 ab 01 00 54 00 01 81 f9 00 21 81 f9 00 41 81 f9 00 61 81 f9 20 01 81 f9 20 21 81 f9 20 41 81 f9 20 61 81 f9 40 01 81 f9 40 21 81 f9 40 41 81 f9 40 61 81 f9 30 44 40 ad 00 05 40 ad 22 0d 40 ad 44 15 40 ad 10 86 60 4e 31 86 61 4e 42 84 64 4e 63 84 65 4e 10 86 62 6e 31 86 63 6e 10 44 00 ad 32 4c 41 ad 00 05 41 ad 22 0d 41 ad 44 15 41 ad 52 86 60 4e 73 86 61 4e 42 84 64 4e 63 84 65 4e 52 86 62 6e 73 86 63 6e 12 4c 01 ad 34 54 42 ad 00 05 42 ad 22 0d 42 ad 44 15 42 ad 94 86 60 4e b5 86 61 4e 42 84 64 4e 63 84 65 4e 94 86 62 6e b5 86 63 6e 14 54 02 ad 36 5c 43 ad 00 05 43 ad 22 0d 43 ad 44 15 43 ad d6 86 60 4e f7 86 61 4e 42 84 64 4e 63 84 65 4e d6 86 62 6e f7 86 63 6e 16 5c 03 ad 30 44 44 ad 00 05 44 ad 22 0d 44 ad 44 15 44 ad 10 86 60 4e 31 86 61 4e 42 84 64 4e 63 84 65 4e 10 86 62 6e 31 86 63 6e 10 44 04 ad 32 4c 45 ad 00 05 45 ad 22 0d 45 ad 44 15 45 ad 52 86 60 4e 73 86 61 4e 42 84 64 4e 63 84 65 4e 52 86 62 6e 73 86 63 6e 12 4c 05 ad 34 54 46 ad 00 05 46 ad 22 0d 46 ad 44 15 46 ad 94 86 60 4e b5 86 61 4e 42 84 64 4e 63 84 65 4e 94 86 62 6e b5 86 63 6e 14 54 06 ad 36 5c 47 ad 00 05 47 ad 22 0d 47 ad 44 15 47 ad d6 86 60 4e f7 86 61 4e 42 84 64 4e 63 84 65 4e d6 86 62 6e f7 86 63 6e 16 5c 07 ad 00 00 04 91 21 00 04 91 08 01 04 91 29 01 04 91 4a 01 04 91 42 00 02 f1 8a f2 ff 54 42 00 02 b1 a0 3a 00 54 5f 00 01 f1 8b 06 00 54 30 44 40 ad 00 05 40 ad 22 0d 40 ad 44 15 40 ad 10 86 60 4e 31 86 61 4e 42 84 64 4e 63 84 65 4e 10 86 62 6e 31 86 63 6e 10 44 00 ad 32 4c 41 ad 00 05 41 ad 22 0d 41 ad 44 15 41 ad 52 86 60 4e 73 86 61 4e 42 84 64 4e 63 84 65 4e 52 86 62 6e 73 86 63 6e 12 4c 01 ad 34 54 42 ad 00 05 42 ad 22 0d 42 ad 44 15 42 ad 94 86 60 4e b5 86 61 4e 42 84 64 4e 63 84 65 4e 94 86 62 6e b5 86 63 6e 14 54 02 ad 36 5c 43 ad 00 05 43 ad 22 0d 43 ad 44 15 43 ad d6 86 60 4e f7 86 61 4e 42 84 64 4e 63 84 65 4e d6 86 62 6e f7 86 63 6e 16 5c 03 ad 00 00 02 91 21 00 02 91 08 01 02 91 29 01 02 91 4a 01 02 91 42 00 01 f1 00 34 00 54 2b 24 40 78 0c 25 40 78 6b 01 0c 0b 2c 25 40 78 6b 01 0c 4b 4c 25 40 78 6b 01 0c 4b 0b 24 00 78 42 04 00 f1 e1 fe ff 54 95 01 00 14 68 00 40 f9 a9 00 40 f9 42 00 02 f1 2b 0a 00 54 5f 00 04 f1 2b 01 00 54 00 01 81 f9 00 21 81 f9 00 41 81 f9 00 61 81 f9 20 01 81 f9 20 21 81 f9 20 41 81 f9 20 61 81 f9 30 44 40 ad 00 05 40 ad 22 0d 40 ad 32 4c 41 ad 04 15 41 ad 26 1d 41 ad 10 86 60 4e 31 86 61 4e 52 86 64 4e 73 86 65 4e 10 86 62 6e 31 86 63 6e 52 86 66 6e 73 86 67 6e 10 44 00 ad 12 4c 01 ad 34 54 42 ad 00 05 42 ad 22 0d 42 ad 36 5c 43 ad 04 15 43 ad 26 1d 43 ad 94 86 60 4e b5 86 61 4e d6 86 64 4e f7 86 65 4e 94 86 62 6e b5 86 63 6e d6 86 66 6e f7 86 67 6e 14 54 02 ad 16 5c 03 ad 30 44 44 ad 00 05 44 ad 22 0d 44 ad 32 4c 45 ad 04 15 45 ad 26 1d 45 ad 10 86 60 4e 31 86 61 4e 52 86 64 4e 73 86 65 4e 10 86 62 6e 31 86 63 6e 52 86 66 6e 73 86 67 6e 10 44 04 ad 12 4c 05 ad 34 54 46 ad 00 05 46 ad 22 0d 46 ad 36 5c 47 ad 04 15 47 ad 26 1d 47 ad 94 86 60 4e b5 86 61 4e d6 86 64 4e f7 86 65 4e 94 86 62 6e b5 86 63 6e d6 86 66 6e f7 86 67 6e 14 54 06 ad 16 5c 07 ad 00 00 04 91 21 00 04 91 08 01 04 91 29 01 04 91 42 00 02 f1 2a f6 ff 54 42 00 02 b1 e0 27 00 54 5f 00 01 f1 eb 04 00 54 30 44 40 ad 00 05 40 ad 22 0d 40 ad 32 4c 41 ad 04 15 41 ad 26 1d 41 ad 10 86 60 4e 31 86 61 4e 52 86 64 4e 73 86 65 4e 10 86 62 6e 31 86 63 6e 52 86 66 6e 73 86 67 6e 10 44 00 ad 12 4c 01 ad 34 54 42 ad 00 05 42 ad 22 0d 42 ad 36 5c 43 ad 04 15 43 ad 26 1d 43 ad 94 86 60 4e b5 86 61 4e d6 86 64 4e f7 86 65 4e 94 86 62 6e b5 86 63 6e d6 86 66 6e f7 86 67 6e 14 54 02 ad 16 5c 03 ad 00 00 02 91 21 00 02 91 08 01 02 91 29 01 02 91 42 00 01 f1 e0 22 00 54 2a 24 40 78 0b 25 40 78 2c 25 40 78 4a 01 0b 0b 4a 01 0c 4b 0a 24 00 78 42 04 00 f1 21 ff ff 54 0e 01 00 14 07 00 80 d2 5f 00 02 f1 4b 19 00 54 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad e8 03 03 aa 89 08 00 f1 4b 07 00 54 0a 2d c1 a8 4a 01 07 8b 6b 01 07 8b 40 81 80 f9 40 c1 80 f9 60 81 80 f9 60 c1 80 f9 40 05 40 ad 64 15 40 ad 42 0d 41 ad 66 1d 41 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 10 86 60 4e 31 86 61 4e 52 86 62 4e 73 86 63 4e 40 05 42 ad 64 15 42 ad 42 0d 43 ad 66 1d 43 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 94 86 60 4e b5 86 61 4e d6 86 62 4e f7 86 63 4e 40 05 44 ad 64 15 44 ad 42 0d 45 ad 66 1d 45 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 18 87 60 4e 39 87 61 4e 5a 87 62 4e 7b 87 63 4e 40 05 46 ad 64 15 46 ad 42 0d 47 ad 66 1d 47 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 9c 87 60 4e bd 87 61 4e de 87 62 4e ff 87 63 4e 29 09 00 f1 0a f9 ff 54 3f 05 00 b1 a1 03 00 54 0a 01 40 f9 4a 01 07 8b 40 81 80 f9 40 c1 80 f9 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 86 60 4e 31 86 61 4e 52 86 62 4e 73 86 63 4e 94 86 64 4e b5 86 65 4e d6 86 66 4e f7 86 67 4e 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 18 87 60 4e 39 87 61 4e 5a 87 62 4e 7b 87 63 4e 9c 87 64 4e bd 87 65 4e de 87 66 4e ff 87 67 4e e8 03 05 aa c9 08 00 f1 4b 07 00 54 0a 2d c1 a8 4a 01 07 8b 6b 01 07 8b 40 81 80 f9 40 c1 80 f9 60 81 80 f9 60 c1 80 f9 40 05 40 ad 64 15 40 ad 42 0d 41 ad 66 1d 41 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 10 86 60 6e 31 86 61 6e 52 86 62 6e 73 86 63 6e 40 05 42 ad 64 15 42 ad 42 0d 43 ad 66 1d 43 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 94 86 60 6e b5 86 61 6e d6 86 62 6e f7 86 63 6e 40 05 44 ad 64 15 44 ad 42 0d 45 ad 66 1d 45 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 18 87 60 6e 39 87 61 6e 5a 87 62 6e 7b 87 63 6e 40 05 46 ad 64 15 46 ad 42 0d 47 ad 66 1d 47 ad 00 84 64 4e 21 84 65 4e 42 84 66 4e 63 84 67 4e 9c 87 60 6e bd 87 61 6e de 87 62 6e ff 87 63 6e 29 09 00 f1 0a f9 ff 54 3f 05 00 b1 a1 03 00 54 0a 01 40 f9 4a 01 07 8b 40 81 80 f9 40 c1 80 f9 40 05 40 ad 42 0d 41 ad 44 15 42 ad 46 1d 43 ad 10 86 60 6e 31 86 61 6e 52 86 62 6e 73 86 63 6e 94 86 64 6e b5 86 65 6e d6 86 66 6e f7 86 67 6e 40 05 44 ad 42 0d 45 ad 44 15 46 ad 46 1d 47 ad 18 87 60 6e 39 87 61 6e 5a 87 62 6e 7b 87 63 6e 9c 87 64 6e bd 87 65 6e de 87 66 6e ff 87 67 6e 10 44 00 ad 12 4c 01 ad 14 54 02 ad 16 5c 03 ad 18 64 04 ad 1a 6c 05 ad 1c 74 06 ad 1e 7c 07 ad 00 00 04 91 21 00 04 91 e7 00 04 91 42 00 02 d1 36 ff ff 17 5f 00 01 f1 4b 05 00 54 30 24 df 4c 34 24 df 4c e8 03 03 aa e9 03 04 aa e9 01 00 b4 0a 85 40 f8 4a 01 07 8b 40 25 df 4c 44 25 40 4c 10 86 60 4e 31 86 61 4e 52 86 62 4e 73 86 63 4e 94 86 64 4e b5 86 65 4e d6 86 66 4e f7 86 67 4e 29 05 00 f1 61 fe ff 54 e8 03 05 aa e9 03 06 aa e9 01 00 b4 0a 85 40 f8 4a 01 07 8b 40 25 df 4c 44 25 40 4c 10 86 60 6e 31 86 61 6e 52 86 62 6e 73 86 63 6e 94 86 64 6e b5 86 65 6e d6 86 66 6e f7 86 67 6e 29 05 00 f1 61 fe ff 54 10 24 9f 4c 14 24 9f 4c e7 00 02 91 42 00 01 d1 d6 ff ff 17 c2 02 00 b4 2b 24 40 78 e8 03 03 aa e9 03 04 aa c9 00 00 b4 0a 85 40 f8 4c 69 67 78 6b 01 0c 0b 29 05 00 f1 81 ff ff 54 e8 03 05 aa e9 03 06 aa c9 00 00 b4 0a 85 40 f8 4c 69 67 78 6b 01 0c 4b 29 05 00 f1 81 ff ff 54 0b 24 00 78 e7 08 00 91 42 04 00 d1 eb ff ff 17 00 00 80 d2 02 00 00 14 00 00 80 92' end
+        Y.simd_call_arm('rows_neon',rows_neon);return
       end
       generate({'call','__t_satırlar_i16_düz',e[3],type='i64'});return
     end
@@ -8624,24 +10625,53 @@ end
     end
     if special=='satır_çarp_kırp_indis4_i8_i16_u8' then
 
+      local wide_done
       if arm and instruction=='neon' then
         if not e.yb_hazir then
           Y.args_push(e)
           for r=#e[3]-1,0,-1 do pop(r) end
         end
-        local satir_carp_kirp_indis4_neon='5f 00 00 f1 6b 0e 00 54 5f 04 40 f2 21 0e 00 54 5f 00 10 f1 ec 0d 00 54 bf 00 00 f1 ab 0d 00 54 bf 40 40 f1 6c 0d 00 54 ae 08 42 8b df 41 40 f1 0c 0d 00 54 ff 00 00 f1 cb 0c 00 54 0e 00 80 d2 42 0c 00 b4 28 04 02 8b ec 03 02 aa 0d 00 80 d2 50 0c 00 9c b1 0c 02 4e 12 85 00 4f 5f 80 00 f1 8b 07 00 54 34 54 c1 ac 36 5c c1 ac 18 65 c1 ac 1a 6d c1 ac e9 03 06 aa ea 03 07 aa 0a 02 00 b4 2b 85 40 f8 6b 01 0d 8b 60 05 40 ad 71 01 0c 8b 22 0e 40 ad 94 12 20 0e b5 12 20 4e d6 12 21 0e f7 12 21 4e 18 13 22 0e 39 13 22 4e 5a 13 23 0e 7b 13 23 4e 4a 05 00 f1 41 fe ff 54 80 2a 21 2e a0 2a 21 6e 02 2b 21 2e 22 2b 21 6e 01 c0 22 2e 03 c0 22 6e 20 84 08 0f 60 84 08 4f c1 2a 21 2e e1 2a 21 6e 43 2b 21 2e 63 2b 21 6e 22 c0 23 2e 24 c0 23 6e 41 84 08 0f 81 84 08 4f 00 04 81 ac 00 8c a0 4e 21 8c a1 4e 02 28 61 0e 22 28 61 4e 42 1c 30 4e 43 58 20 4e 42 b8 71 4e 63 b8 31 4e 4f 3c 02 0e 70 3c 01 0e 84 78 ef 3c 84 84 71 4e 71 04 0e 8b 24 02 80 3d ce 01 10 8b a5 20 00 91 31 86 72 4e ad 81 00 91 42 80 00 d1 c4 ff ff 17 c2 03 00 b4 20 84 40 fc 01 85 40 fc e9 03 06 aa ea 03 07 aa 6a 01 00 b4 2b 85 40 f8 6b 01 0d 8b 62 01 40 bd 63 69 6c bc 42 a4 08 0f 63 a4 08 0f 00 84 62 0e 21 84 63 0e 4a 05 00 f1 e1 fe ff 54 00 28 21 2e 21 28 21 2e 00 c0 21 2e 00 84 08 0f 00 44 00 bc 0f 00 26 1e 71 04 0e 8b 25 02 00 79 ff 01 00 71 ce 05 8e 9a a5 04 00 91 ad 11 00 91 42 10 00 d1 e3 ff ff 17 e0 03 0e aa 07 00 00 14 00 00 80 92 05 00 00 14 01 00 02 00 04 00 08 00 10 00 20 00 40 00 80 00'
-        hex(satir_carp_kirp_indis4_neon);return
+        local satir_carp_kirp_indis4_neon='5f 00 00 f1 4b 19 00 54 5f 04 40 f2 01 19 00 54 5f 00 10 f1 cc 18 00 54 bf 00 00 f1 8b 18 00 54 bf 40 40 f1 4c 18 00 54 ae 08 42 8b df 41 40 f1 ec 17 00 54 ff 00 00 f1 ab 17 00 54 0e 00 80 d2 22 17 00 b4 5f 00 01 f1 c0 07 00 54 28 04 02 8b ec 03 02 aa 0d 00 80 d2 f0 16 00 9c b1 0c 02 4e 12 85 00 4f 5f 80 00 f1 0b 12 00 54 34 54 c1 ac 36 5c c1 ac 18 65 c1 ac 1a 6d c1 ac e9 03 06 aa ea 03 07 aa 0a 02 00 b4 2b 85 40 f8 6b 01 0d 8b 60 05 40 ad 71 01 0c 8b 22 0e 40 ad 94 12 20 0e b5 12 20 4e d6 12 21 0e f7 12 21 4e 18 13 22 0e 39 13 22 4e 5a 13 23 0e 7b 13 23 4e 4a 05 00 f1 41 fe ff 54 80 2a 21 2e a1 2a 21 2e 02 2b 21 2e 23 2b 21 2e 00 c0 22 2e 21 c0 23 2e 00 58 01 4e c4 2a 21 2e e5 2a 21 2e 42 2b 21 2e 63 2b 21 2e 84 c0 22 2e a5 c0 23 2e 84 58 05 4e 00 10 81 ac 00 8c a0 4e 84 8c a4 4e 02 18 44 4e 42 1c 30 4e 42 b8 71 4e 4f 3c 02 0e f0 1d 00 12 83 78 f0 3c 63 84 71 4e 71 04 0e 8b 23 02 80 3d ce 21 4f 8b 31 86 72 4e ad 81 00 91 42 80 00 d1 ca ff ff 17 30 44 40 ad 32 4c 41 ad 34 54 42 ad 36 5c 43 ad 38 64 44 ad 3a 6c 45 ad 3c 74 46 ad 3e 7c 47 ad 07 03 00 b4 cb 84 40 f8 60 05 40 ad 62 0d 41 ad 64 15 42 ad 66 1d 43 ad 10 12 20 0e 31 12 20 4e 52 12 21 0e 73 12 21 4e 94 12 22 0e b5 12 22 4e d6 12 23 0e f7 12 23 4e 18 13 24 0e 39 13 24 4e 5a 13 25 0e 7b 13 25 4e 9c 13 26 0e bd 13 26 4e de 13 27 0e ff 13 27 4e e7 04 00 f1 41 fd ff 54 a7 0b 00 9c a6 0c 02 4e 00 2a 21 2e 21 2a 21 2e 02 2b 21 2e 23 2b 21 2e 00 c0 22 2e 21 c0 23 2e 00 58 01 4e 44 2a 21 2e 65 2a 21 2e 42 2b 21 2e 63 2b 21 2e 84 c0 22 2e a5 c0 23 2e 84 58 05 4e 00 10 00 ad 00 8c a0 4e 84 8c a4 4e 10 18 44 4e 10 1e 27 4e 10 ba 71 4e 0f 3e 02 0e 80 2a 21 2e a1 2a 21 2e 82 2b 21 2e a3 2b 21 2e 00 c0 22 2e 21 c0 23 2e 00 58 01 4e c4 2a 21 2e e5 2a 21 2e c2 2b 21 2e e3 2b 21 2e 84 c0 22 2e a5 c0 23 2e 84 58 05 4e 00 10 01 ad 00 8c a0 4e 84 8c a4 4e 11 18 44 4e 31 1e 27 4e 31 ba 71 4e 2b 3e 02 0e f0 1d 00 12 83 78 f0 3c 6c 1d 00 12 82 78 ec 3c 12 85 00 4f 63 84 66 4e c6 84 72 4e 63 00 80 3d ee fd 48 d3 42 84 66 4e 71 04 0e 8b 22 02 80 3d c0 21 4b 8b 28 00 00 14 e2 03 00 b4 25 3e 02 0e 20 84 40 fc 01 85 40 fc e9 03 06 aa ea 03 07 aa 6a 01 00 b4 2b 85 40 f8 6b 01 0d 8b 62 01 40 bd 63 69 6c bc 42 a4 08 0f 63 a4 08 0f 00 84 62 0e 21 84 63 0e 4a 05 00 f1 e1 fe ff 54 00 28 21 2e 21 28 21 2e 00 c0 21 2e 00 84 08 0f 00 44 00 bc 0f 00 26 1e 71 04 0e 8b 25 02 00 79 ff 01 00 71 ce 05 8e 9a a5 04 00 91 ad 11 00 91 42 10 00 f1 81 fc ff 54 e0 03 0e aa 07 00 00 14 00 00 80 92 05 00 00 14 01 01 02 01 04 01 08 01 10 01 20 01 40 01 80 01'
+        Y.simd_call_arm('satir_carp_kirp_indis4_neon',satir_carp_kirp_indis4_neon);return
       end
       if not arm and (instruction=='avx512bw' or (instruction=='auto' and Y.avx512_auto)) then
 
-        local satir_carp_kirp_indis4_avx512bw='48 8b 54 24 50 48 85 d2 0f 8c 46 03 00 00 48 f7 c2 03 00 00 00 0f 85 39 03 00 00 48 81 fa 00 04 00 00 0f 8f 2c 03 00 00 48 8b 44 24 20 48 85 c0 0f 8c 1e 03 00 00 48 3d 00 00 01 00 0f 8f 12 03 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f fb 02 00 00 48 83 3c 24 00 0f 8c f0 02 00 00 48 85 d2 0f 84 e3 02 00 00 48 8b 4c 24 60 4c 8d 14 51 48 89 54 24 20 4c 89 d2 4c 8b 54 24 40 45 31 db c5 f9 6e e8 c4 e2 79 79 ed b8 08 00 00 00 c5 f9 6e e0 c4 e2 79 79 e4 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 48 83 7c 24 20 40 0f 8c b1 01 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 12 62 e1 ff 48 6f 5a 01 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 53 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 62 62 7d 48 20 00 62 62 7d 48 20 48 01 4c 01 d0 62 62 7d 48 20 10 62 62 7d 48 20 58 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 81 6d 40 fd d2 62 81 65 40 fd db 49 83 c0 08 49 ff c9 75 bc 4c 8b 54 24 60 62 a1 7d 40 ee c4 62 a1 75 40 ee cc 62 a1 6d 40 ee d4 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 75 40 ea cd 62 a1 6d 40 ea d5 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 e2 7e 48 30 c0 62 e2 7e 48 30 c9 62 f3 fd 48 3a c1 01 4c 8b 44 24 70 62 d1 fe 48 7f 00 49 83 c0 40 4c 89 44 24 70 62 f2 7d 48 27 c8 c5 f8 93 c1 4c 8b 44 24 30 44 0f b6 c8 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 44 0f b6 c8 48 89 54 24 60 44 89 ca d1 ea 83 e2 55 41 29 d1 44 89 ca c1 ea 02 83 e2 33 41 83 e1 33 41 01 d1 44 89 ca c1 ea 04 41 01 d1 41 83 e1 0f 48 8b 54 24 60 4f 8d 14 4a c5 d1 fd ec c1 e8 08 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 c5 d1 fd ec 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c3 40 48 83 6c 24 20 40 e9 43 fe ff ff 48 83 7c 24 20 00 0f 84 cc 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c5 f9 7e e8 0f b7 c0 48 89 44 24 30 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 c4 a1 79 6e 14 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d5 4c 8b 54 24 60 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 30 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 ff 44 24 30 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 20 04 0f 85 4d ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00'
-        if Y.x64_popcnt then satir_carp_kirp_indis4_avx512bw='48 8b 54 24 50 48 85 d2 0f 8c f2 02 00 00 48 f7 c2 03 00 00 00 0f 85 e5 02 00 00 48 81 fa 00 04 00 00 0f 8f d8 02 00 00 48 8b 44 24 20 48 85 c0 0f 8c ca 02 00 00 48 3d 00 00 01 00 0f 8f be 02 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f a7 02 00 00 48 83 3c 24 00 0f 8c 9c 02 00 00 48 85 d2 0f 84 8f 02 00 00 48 8b 4c 24 60 4c 8d 14 51 48 89 54 24 20 4c 89 d2 4c 8b 54 24 40 45 31 db c5 f9 6e e8 c4 e2 79 79 ed b8 08 00 00 00 c5 f9 6e e0 c4 e2 79 79 e4 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 48 83 7c 24 20 40 0f 8c 5d 01 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 12 62 e1 ff 48 6f 5a 01 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 53 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 62 62 7d 48 20 00 62 62 7d 48 20 48 01 4c 01 d0 62 62 7d 48 20 10 62 62 7d 48 20 58 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 81 6d 40 fd d2 62 81 65 40 fd db 49 83 c0 08 49 ff c9 75 bc 4c 8b 54 24 60 62 a1 7d 40 ee c4 62 a1 75 40 ee cc 62 a1 6d 40 ee d4 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 75 40 ea cd 62 a1 6d 40 ea d5 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 e2 7e 48 30 c0 62 e2 7e 48 30 c9 62 f3 fd 48 3a c1 01 4c 8b 44 24 70 62 d1 fe 48 7f 00 49 83 c0 40 4c 89 44 24 70 62 f2 7d 48 27 c8 c5 f8 93 c1 4c 8b 44 24 30 44 0f b6 c8 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 44 0f b6 c8 f3 45 0f b8 c9 4f 8d 14 4a c5 d1 fd ec c1 e8 08 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd ec 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c3 40 48 83 6c 24 20 40 e9 97 fe ff ff 48 83 7c 24 20 00 0f 84 cc 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c5 f9 7e e8 0f b7 c0 48 89 44 24 30 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 c4 a1 79 6e 14 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d5 4c 8b 54 24 60 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 30 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 ff 44 24 30 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 20 04 0f 85 4d ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00' end
-        if instruction=='avx512bw' then Y.args_push(e);hex(satir_carp_kirp_indis4_avx512bw);return end
-        local fallback,done=label(),label()
+        local satir_carp_kirp_indis4_avx512bw='48 8b 54 24 50 48 85 d2 0f 8c e7 04 00 00 48 f7 c2 03 00 00 00 0f 85 da 04 00 00 48 81 fa 00 04 00 00 0f 8f cd 04 00 00 48 8b 44 24 20 48 85 c0 0f 8c bf 04 00 00 48 3d 00 00 01 00 0f 8f b3 04 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 9c 04 00 00 48 83 3c 24 00 0f 8c 91 04 00 00 48 85 d2 0f 84 84 04 00 00 48 83 fa 40 0f 84 fb 01 00 00 48 8b 4c 24 60 4c 8d 14 51 48 89 54 24 20 4c 89 d2 4c 8b 54 24 40 45 31 db c5 f9 6e e8 c4 e2 79 79 ed c5 fa 6f 25 67 04 00 00 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 62 e1 fe 48 6f 35 5c 04 00 00 48 83 7c 24 20 40 0f 8c 44 03 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 12 62 e1 ff 48 6f 5a 01 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 53 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 62 62 7d 48 20 00 62 62 7d 48 20 48 01 4c 01 d0 62 62 7d 48 20 10 62 62 7d 48 20 58 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 81 6d 40 fd d2 62 81 65 40 fd db 49 83 c0 08 49 ff c9 75 bc 4c 8b 54 24 60 62 a1 7d 40 ee c4 62 a1 75 40 ee cc 62 a1 6d 40 ee d4 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 75 40 ea cd 62 a1 6d 40 ea d5 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 b1 7d 40 67 c1 62 f2 cd 40 36 c0 4c 8b 44 24 70 62 d1 fe 48 7f 00 49 83 c0 40 4c 89 44 24 70 62 f2 7d 48 27 c8 c5 f8 93 c1 4c 8b 44 24 30 44 0f b6 c8 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 44 0f b6 c8 48 89 54 24 60 44 89 ca d1 ea 83 e2 55 41 29 d1 44 89 ca c1 ea 02 83 e2 33 41 83 e1 33 41 01 d1 44 89 ca c1 ea 04 41 01 d1 41 83 e1 0f 48 8b 54 24 60 4f 8d 14 4a c5 d1 fd ec c1 e8 08 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 c5 d1 fd ec 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c3 40 48 83 6c 24 20 40 e9 4a fe ff ff 48 8b 4c 24 60 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 c5 f9 6e e8 c4 e2 79 79 ed 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3f 49 8b 00 62 62 7d 48 20 00 62 62 7d 48 20 48 01 62 62 7d 48 20 50 02 62 62 7d 48 20 58 03 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 81 6d 40 fd d2 62 81 65 40 fd db 49 83 c0 08 49 ff c9 75 c1 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 62 e1 fe 48 6f 35 15 02 00 00 62 a1 7d 40 ee c4 62 a1 75 40 ee cc 62 a1 6d 40 ee d4 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 75 40 ea cd 62 a1 6d 40 ea d5 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 b1 7d 40 67 c1 62 f2 cd 40 36 c0 4c 8b 5c 24 70 62 d1 fe 48 7f 03 62 f2 7d 48 27 c8 c5 f8 93 c1 4c 8b 54 24 40 4c 8b 44 24 30 44 0f b6 c8 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 44 0f b6 c8 44 89 ca d1 ea 83 e2 55 41 29 d1 44 89 ca c1 ea 02 83 e2 33 41 83 e1 33 41 01 d1 44 89 ca c1 ea 04 41 01 d1 41 83 e1 0f 4f 8d 14 4a c5 d1 fd 2d 45 01 00 00 c1 e8 08 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 e9 d8 00 00 00 48 83 7c 24 20 00 0f 84 cc 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c5 f9 7e e8 0f b7 c0 48 89 44 24 30 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 c4 a1 79 6e 14 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d5 4c 8b 54 24 60 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 30 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 ff 44 24 30 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 20 04 0f 85 4d ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00 eb 50 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00'
+        if Y.x64_popcnt then satir_carp_kirp_indis4_avx512bw='48 8b 54 24 50 48 85 d2 0f 8c 41 04 00 00 48 f7 c2 03 00 00 00 0f 85 34 04 00 00 48 81 fa 00 04 00 00 0f 8f 27 04 00 00 48 8b 44 24 20 48 85 c0 0f 8c 19 04 00 00 48 3d 00 00 01 00 0f 8f 0d 04 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f f6 03 00 00 48 83 3c 24 00 0f 8c eb 03 00 00 48 85 d2 0f 84 de 03 00 00 48 83 fa 40 0f 84 a3 01 00 00 48 8b 4c 24 60 4c 8d 14 51 48 89 54 24 20 4c 89 d2 4c 8b 54 24 40 45 31 db c5 f9 6e e8 c4 e2 79 79 ed c5 fa 6f 25 c1 03 00 00 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 62 e1 fe 48 6f 35 b6 03 00 00 48 83 7c 24 20 40 0f 8c 9e 02 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 12 62 e1 ff 48 6f 5a 01 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 53 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 62 62 7d 48 20 00 62 62 7d 48 20 48 01 4c 01 d0 62 62 7d 48 20 10 62 62 7d 48 20 58 01 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 81 6d 40 fd d2 62 81 65 40 fd db 49 83 c0 08 49 ff c9 75 bc 4c 8b 54 24 60 62 a1 7d 40 ee c4 62 a1 75 40 ee cc 62 a1 6d 40 ee d4 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 75 40 ea cd 62 a1 6d 40 ea d5 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 b1 7d 40 67 c1 62 f2 cd 40 36 c0 4c 8b 44 24 70 62 d1 fe 48 7f 00 49 83 c0 40 4c 89 44 24 70 62 f2 7d 48 27 c8 c5 f8 93 c1 4c 8b 44 24 30 44 0f b6 c8 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 f3 45 0f b8 c9 4f 8d 14 4a c5 d1 fd ec c1 e8 08 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd ec 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c3 40 48 83 6c 24 20 40 e9 a2 fe ff ff 48 8b 4c 24 60 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 c5 f9 6e e8 c4 e2 79 79 ed 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3f 49 8b 00 62 62 7d 48 20 00 62 62 7d 48 20 48 01 62 62 7d 48 20 50 02 62 62 7d 48 20 58 03 62 81 7d 40 fd c0 62 81 75 40 fd c9 62 81 6d 40 fd d2 62 81 65 40 fd db 49 83 c0 08 49 ff c9 75 c1 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 62 e1 fe 48 6f 35 c7 01 00 00 62 a1 7d 40 ee c4 62 a1 75 40 ee cc 62 a1 6d 40 ee d4 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 75 40 ea cd 62 a1 6d 40 ea d5 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 b1 7d 40 67 c1 62 f2 cd 40 36 c0 4c 8b 5c 24 70 62 d1 fe 48 7f 03 62 f2 7d 48 27 c8 c5 f8 93 c1 4c 8b 54 24 40 4c 8b 44 24 30 44 0f b6 c8 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 f3 45 0f b8 c9 4f 8d 14 4a c5 d1 fd 2d 1e 01 00 00 c1 e8 08 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 e9 d8 00 00 00 48 83 7c 24 20 00 0f 84 cc 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c5 f9 7e e8 0f b7 c0 48 89 44 24 30 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 c4 a1 79 6e 14 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d5 4c 8b 54 24 60 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 30 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 ff 44 24 30 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 20 04 0f 85 4d ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00 eb 50 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00' end
+        local satir_carp_kirp_indis4_vbmi2='48 8b 54 24 50 48 85 d2 0f 8c e6 03 00 00 48 f7 c2 03 00 00 00 0f 85 d9 03 00 00 48 81 fa 00 04 00 00 0f 8f cc 03 00 00 48 8b 44 24 20 48 85 c0 0f 8c be 03 00 00 48 3d 00 00 01 00 0f 8f b2 03 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 9b 03 00 00 48 83 3c 24 00 0f 8c 90 03 00 00 48 85 d2 0f 84 83 03 00 00 48 83 fa 40 0f 84 7b 01 00 00 48 8b 4c 24 60 4c 8d 14 51 48 89 54 24 20 4c 89 d2 4c 8b 54 24 40 45 31 db 62 e2 7d 28 7b f8 62 e1 45 20 fd 3d 67 03 00 00 b8 10 00 00 00 62 62 7d 28 7b c0 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 62 e1 fe 48 6f 35 61 03 00 00 48 83 7c 24 20 40 0f 8c 37 02 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 12 62 e1 ff 48 6f 5a 01 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 53 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 62 62 7d 48 20 08 62 62 7d 48 20 50 01 4c 01 d0 62 62 7d 48 20 18 62 62 7d 48 20 60 01 62 81 7d 40 fd c1 62 81 75 40 fd ca 62 81 6d 40 fd d3 62 81 65 40 fd dc 49 83 c0 08 49 ff c9 75 bc 4c 8b 54 24 60 62 a1 7d 40 ee c4 62 a1 75 40 ee cc 62 a1 6d 40 ee d4 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 75 40 ea cd 62 a1 6d 40 ea d5 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 b1 7d 40 67 c1 62 f2 cd 40 36 c0 4c 8b 44 24 70 62 d1 fe 48 7f 00 49 83 c0 40 4c 89 44 24 70 62 f2 7d 48 27 c8 62 c2 fd 29 63 3a c5 f8 93 c1 f3 0f b8 c0 4d 8d 14 42 62 81 45 20 fd f8 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c3 40 48 83 6c 24 20 40 e9 d4 fe ff ff 48 8b 4c 24 60 62 e1 ff 48 6f 01 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 51 02 62 e1 ff 48 6f 59 03 62 e2 7d 28 7b f8 62 e1 45 20 fd 3d e5 01 00 00 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3f 49 8b 00 62 62 7d 48 20 08 62 62 7d 48 20 50 01 62 62 7d 48 20 58 02 62 62 7d 48 20 60 03 62 81 7d 40 fd c1 62 81 75 40 fd ca 62 81 6d 40 fd d3 62 81 65 40 fd dc 49 83 c0 08 49 ff c9 75 c1 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 62 e1 fe 48 6f 35 9d 01 00 00 62 a1 7d 40 ee c4 62 a1 75 40 ee cc 62 a1 6d 40 ee d4 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 75 40 ea cd 62 a1 6d 40 ea d5 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 b1 7d 40 67 c1 62 f2 cd 40 36 c0 4c 8b 5c 24 70 62 d1 fe 48 7f 03 62 f2 7d 48 27 c8 4c 8b 54 24 40 62 c2 fd 29 63 3a c5 f8 93 c1 f3 0f b8 c0 e9 f2 00 00 00 48 83 7c 24 20 00 0f 84 ce 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 62 e1 7d 08 7e f8 0f b7 c0 48 89 44 24 30 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 4c 89 54 24 60 4c 8b 54 24 50 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 c4 a1 79 6e 14 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d5 4c 8b 54 24 60 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 30 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 ff 44 24 30 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 20 04 0f 85 4d ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00 eb 60 00 00 01 00 02 00 03 00 04 00 05 00 06 00 07 00 08 00 09 00 0a 00 0b 00 0c 00 0d 00 0e 00 0f 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00'
+        if Y.x64_popcnt then
+          local no_vbmi2=label(); wide_done=label()
+          H.x64_cpu_dal(8192,no_vbmi2)
+          Y.simd_call_x64('satir_carp_kirp_indis4_vbmi2',satir_carp_kirp_indis4_vbmi2,e,128);jump(wide_done);mark(no_vbmi2)
+        end
+        if instruction=='avx512bw' then Y.simd_call_x64('satir_carp_kirp_indis4_avx512bw',satir_carp_kirp_indis4_avx512bw,e,128);if wide_done then mark(wide_done) end;return end
+        local fallback=label(); if not wide_done then wide_done=label() end
         H.x64_cpu_dal(16,fallback)
-        Y.args_push(e)
-        hex(satir_carp_kirp_indis4_avx512bw);jump(done);mark(fallback)
-        generate({'call','__t_satır_çarp_kırp_indis4_düz',e[3],type='i64'});mark(done);return
+        Y.simd_call_x64('satir_carp_kirp_indis4_avx512bw',satir_carp_kirp_indis4_avx512bw,e,128);jump(wide_done);mark(fallback)
+      end
+      if not arm and instruction=='auto' then
+        local fallback,fallback2,done=label(),label(),label()
+        H.x64_cpu_dal(4,fallback)
+        instruction='avx2';generate(e);instruction='auto';jump(done);mark(fallback)
+        H.x64_cpu_dal(2,fallback2)
+        instruction='avx';generate(e);instruction='auto';jump(done);mark(fallback2)
+        instruction='sse2';generate(e);instruction='auto';mark(done)
+        if wide_done then mark(wide_done) end;return
+      end
+      if not arm and (instruction=='avx2' or instruction=='avx512') then
+
+        local satir_carp_kirp_indis4_avx2='48 8b 54 24 50 48 85 d2 0f 8c aa 04 00 00 48 f7 c2 03 00 00 00 0f 85 9d 04 00 00 48 81 fa 00 04 00 00 0f 8f 90 04 00 00 48 8b 44 24 20 48 85 c0 0f 8c 82 04 00 00 48 3d 00 00 01 00 0f 8f 76 04 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 5f 04 00 00 48 83 3c 24 00 0f 8c 54 04 00 00 48 85 d2 0f 84 47 04 00 00 48 83 fa 40 0f 84 4f 01 00 00 48 8b 4c 24 60 48 89 54 24 60 48 8d 14 51 4c 8b 54 24 40 45 31 db 48 83 7c 24 60 20 0f 8c 4d 03 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 12 c5 fe 6f 5a 20 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 49 8b 00 4c 01 d8 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 fd fd c4 c5 f5 fd cd 48 03 44 24 50 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 ed fd d4 c5 e5 fd dd 49 83 c0 08 49 ff c9 75 c6 c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 ed ee d4 c5 f5 ee cc c5 e5 ee dc c5 fd ea c5 c5 ed ea d5 c5 f5 ea cd c5 e5 ea dd c5 fd d5 c2 c5 f5 d5 cb c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 4c 8b 44 24 70 c4 c1 7e 7f 00 49 83 c0 20 4c 89 44 24 70 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c4 e2 79 79 6c 24 20 4c 8b 44 24 30 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 48 83 44 24 20 08 48 83 c1 40 48 83 c2 40 49 83 c3 20 48 83 6c 24 60 20 e9 c7 fe ff ff 48 8b 4c 24 60 48 8b 54 24 70 4c 8b 54 24 40 4c 8b 5c 24 30 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 91 80 00 00 00 c5 fe 6f 99 a0 00 00 00 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 33 49 8b 00 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 fd fd c4 c5 f5 fd cd c4 e2 7d 20 60 40 c4 e2 7d 20 68 50 c5 ed fd d4 c5 e5 fd dd 49 83 c0 08 49 ff c9 75 cd c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 ed ee d4 c5 f5 ee cc c5 e5 ee dc c5 fd ea c5 c5 ed ea d5 c5 f5 ea cd c5 e5 ea dd c5 fd d5 c2 c5 f5 d5 cb c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c5 fe 7f 02 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c4 e2 79 79 6c 24 20 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 0b c4 c1 7a 7f 12 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 c5 fe 6f 41 40 c5 fe 6f 49 60 c5 fe 6f 91 c0 00 00 00 c5 fe 6f 99 e0 00 00 00 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 34 49 8b 00 c4 e2 7d 20 60 20 c4 e2 7d 20 68 30 c5 fd fd c4 c5 f5 fd cd c4 e2 7d 20 60 60 c4 e2 7d 20 68 70 c5 ed fd d4 c5 e5 fd dd 49 83 c0 08 49 ff c9 75 cc c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 ed ee d4 c5 f5 ee cc c5 e5 ee dc c5 fd ea c5 c5 ed ea d5 c5 f5 ea cd c5 e5 ea dd c5 fd d5 c2 c5 f5 d5 cb c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c5 fe 7f 42 20 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 44 8b 44 24 20 41 83 c0 08 c4 c1 79 6e e8 c4 e2 79 79 ed 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 0b c4 c1 7a 7f 12 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 e9 c1 00 00 00 48 83 7c 24 60 00 0f 84 b5 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 2e 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 48 03 44 24 50 c5 f9 6e 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d2 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 20 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 48 ff 44 24 20 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 60 04 0f 85 58 ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00'
+        if not windows then satir_carp_kirp_indis4_avx2='48 8b 54 24 50 48 85 d2 0f 8c 83 04 00 00 48 f7 c2 03 00 00 00 0f 85 76 04 00 00 48 81 fa 00 04 00 00 0f 8f 69 04 00 00 48 8b 44 24 20 48 85 c0 0f 8c 5b 04 00 00 48 3d 00 00 01 00 0f 8f 4f 04 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 38 04 00 00 48 83 3c 24 00 0f 8c 2d 04 00 00 48 85 d2 0f 84 20 04 00 00 48 83 fa 40 0f 84 4f 01 00 00 48 8b 4c 24 60 48 89 54 24 60 48 8d 14 51 4c 8b 54 24 40 45 31 db 48 83 7c 24 60 20 0f 8c 26 03 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 12 c5 fe 6f 5a 20 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 49 8b 00 4c 01 d8 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 fd fd c4 c5 f5 fd cd 48 03 44 24 50 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 ed fd d4 c5 e5 fd dd 49 83 c0 08 49 ff c9 75 c6 c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 ed ee d4 c5 f5 ee cc c5 e5 ee dc c5 fd ea c5 c5 ed ea d5 c5 f5 ea cd c5 e5 ea dd c5 fd d5 c2 c5 f5 d5 cb c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 4c 8b 44 24 70 c4 c1 7e 7f 00 49 83 c0 20 4c 89 44 24 70 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c4 e2 79 79 6c 24 20 4c 8b 44 24 30 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 48 83 44 24 20 08 48 83 c1 40 48 83 c2 40 49 83 c3 20 48 83 6c 24 60 20 e9 c7 fe ff ff 48 8b 4c 24 60 48 8b 54 24 70 4c 8b 54 24 40 4c 8b 5c 24 30 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 7e 6f 81 80 00 00 00 c5 7e 6f 89 a0 00 00 00 c5 7e 6f 91 c0 00 00 00 c5 7e 6f 99 e0 00 00 00 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 5b 49 8b 00 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c4 e2 7d 20 70 20 c4 e2 7d 20 78 30 c5 fd fd c4 c5 f5 fd cd c5 ed fd d6 c5 e5 fd df c4 e2 7d 20 60 40 c4 e2 7d 20 68 50 c4 e2 7d 20 70 60 c4 e2 7d 20 78 70 c5 3d fd c4 c5 35 fd cd c5 2d fd d6 c5 25 fd df 49 83 c0 08 49 ff c9 75 a5 c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 3d ee c4 c5 f5 ee cc c5 35 ee cc c5 fd ea c5 c5 3d ea c5 c5 f5 ea cd c5 35 ea cd c5 bd d5 c0 c5 b5 d5 c9 c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c5 fe 7f 02 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c4 e2 79 79 74 24 20 41 89 c1 41 c1 e1 04 c4 81 49 fd 3c 0b c4 c1 7a 7f 3a 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 c5 ed ee d4 c5 2d ee d4 c5 e5 ee dc c5 25 ee dc c5 ed ea d5 c5 2d ea d5 c5 e5 ea dd c5 25 ea dd c5 ad d5 d2 c5 a5 d5 db c5 ed 71 d2 08 c5 e5 71 d3 08 c5 ed 67 d3 c4 e3 fd 00 d2 d8 c5 fe 7f 52 20 c5 ed 76 d4 c5 fc 50 c2 35 ff 00 00 00 44 8b 44 24 20 41 83 c0 08 c4 c1 79 6e f0 c4 e2 79 79 f6 41 89 c1 41 c1 e1 04 c4 81 49 fd 3c 0b c4 c1 7a 7f 3a 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 e9 c1 00 00 00 48 83 7c 24 60 00 0f 84 b5 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 2e 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 48 03 44 24 50 c5 f9 6e 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d2 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 20 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 48 ff 44 24 20 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 60 04 0f 85 58 ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00' end
+        if Y.x64_popcnt then satir_carp_kirp_indis4_avx2='48 8b 54 24 50 48 85 d2 0f 8c 35 04 00 00 48 f7 c2 03 00 00 00 0f 85 28 04 00 00 48 81 fa 00 04 00 00 0f 8f 1b 04 00 00 48 8b 44 24 20 48 85 c0 0f 8c 0d 04 00 00 48 3d 00 00 01 00 0f 8f 01 04 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f ea 03 00 00 48 83 3c 24 00 0f 8c df 03 00 00 48 85 d2 0f 84 d2 03 00 00 48 83 fa 40 0f 84 28 01 00 00 48 8b 4c 24 60 48 89 54 24 60 48 8d 14 51 4c 8b 54 24 40 45 31 db 48 83 7c 24 60 20 0f 8c d8 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 12 c5 fe 6f 5a 20 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 49 8b 00 4c 01 d8 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 fd fd c4 c5 f5 fd cd 48 03 44 24 50 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 ed fd d4 c5 e5 fd dd 49 83 c0 08 49 ff c9 75 c6 c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 ed ee d4 c5 f5 ee cc c5 e5 ee dc c5 fd ea c5 c5 ed ea d5 c5 f5 ea cd c5 e5 ea dd c5 fd d5 c2 c5 f5 d5 cb c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 4c 8b 44 24 70 c4 c1 7e 7f 00 49 83 c0 20 4c 89 44 24 70 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c4 e2 79 79 6c 24 20 4c 8b 44 24 30 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 48 83 44 24 20 08 48 83 c1 40 48 83 c2 40 49 83 c3 20 48 83 6c 24 60 20 e9 ee fe ff ff 48 8b 4c 24 60 48 8b 54 24 70 4c 8b 54 24 40 4c 8b 5c 24 30 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 91 80 00 00 00 c5 fe 6f 99 a0 00 00 00 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 33 49 8b 00 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 fd fd c4 c5 f5 fd cd c4 e2 7d 20 60 40 c4 e2 7d 20 68 50 c5 ed fd d4 c5 e5 fd dd 49 83 c0 08 49 ff c9 75 cd c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 ed ee d4 c5 f5 ee cc c5 e5 ee dc c5 fd ea c5 c5 ed ea d5 c5 f5 ea cd c5 e5 ea dd c5 fd d5 c2 c5 f5 d5 cb c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c5 fe 7f 02 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c4 e2 79 79 6c 24 20 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 0b c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 c5 fe 6f 41 40 c5 fe 6f 49 60 c5 fe 6f 91 c0 00 00 00 c5 fe 6f 99 e0 00 00 00 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 34 49 8b 00 c4 e2 7d 20 60 20 c4 e2 7d 20 68 30 c5 fd fd c4 c5 f5 fd cd c4 e2 7d 20 60 60 c4 e2 7d 20 68 70 c5 ed fd d4 c5 e5 fd dd 49 83 c0 08 49 ff c9 75 cc c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 ed ee d4 c5 f5 ee cc c5 e5 ee dc c5 fd ea c5 c5 ed ea d5 c5 f5 ea cd c5 e5 ea dd c5 fd d5 c2 c5 f5 d5 cb c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c5 fe 7f 42 20 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 44 8b 44 24 20 41 83 c0 08 c4 c1 79 6e e8 c4 e2 79 79 ed 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 0b c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 e9 c1 00 00 00 48 83 7c 24 60 00 0f 84 b5 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 2e 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 48 03 44 24 50 c5 f9 6e 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d2 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 20 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 48 ff 44 24 20 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 60 04 0f 85 58 ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00'; if not windows then satir_carp_kirp_indis4_avx2='48 8b 54 24 50 48 85 d2 0f 8c 0e 04 00 00 48 f7 c2 03 00 00 00 0f 85 01 04 00 00 48 81 fa 00 04 00 00 0f 8f f4 03 00 00 48 8b 44 24 20 48 85 c0 0f 8c e6 03 00 00 48 3d 00 00 01 00 0f 8f da 03 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f c3 03 00 00 48 83 3c 24 00 0f 8c b8 03 00 00 48 85 d2 0f 84 ab 03 00 00 48 83 fa 40 0f 84 28 01 00 00 48 8b 4c 24 60 48 89 54 24 60 48 8d 14 51 4c 8b 54 24 40 45 31 db 48 83 7c 24 60 20 0f 8c b1 02 00 00 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 12 c5 fe 6f 5a 20 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 49 8b 00 4c 01 d8 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 fd fd c4 c5 f5 fd cd 48 03 44 24 50 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c5 ed fd d4 c5 e5 fd dd 49 83 c0 08 49 ff c9 75 c6 c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 ed ee d4 c5 f5 ee cc c5 e5 ee dc c5 fd ea c5 c5 ed ea d5 c5 f5 ea cd c5 e5 ea dd c5 fd d5 c2 c5 f5 d5 cb c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 4c 8b 44 24 70 c4 c1 7e 7f 00 49 83 c0 20 4c 89 44 24 70 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c4 e2 79 79 6c 24 20 4c 8b 44 24 30 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 48 83 44 24 20 08 48 83 c1 40 48 83 c2 40 49 83 c3 20 48 83 6c 24 60 20 e9 ee fe ff ff 48 8b 4c 24 60 48 8b 54 24 70 4c 8b 54 24 40 4c 8b 5c 24 30 c5 fe 6f 01 c5 fe 6f 49 20 c5 fe 6f 51 40 c5 fe 6f 59 60 c5 7e 6f 81 80 00 00 00 c5 7e 6f 89 a0 00 00 00 c5 7e 6f 91 c0 00 00 00 c5 7e 6f 99 e0 00 00 00 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 5b 49 8b 00 c4 e2 7d 20 20 c4 e2 7d 20 68 10 c4 e2 7d 20 70 20 c4 e2 7d 20 78 30 c5 fd fd c4 c5 f5 fd cd c5 ed fd d6 c5 e5 fd df c4 e2 7d 20 60 40 c4 e2 7d 20 68 50 c4 e2 7d 20 70 60 c4 e2 7d 20 78 70 c5 3d fd c4 c5 35 fd cd c5 2d fd d6 c5 25 fd df 49 83 c0 08 49 ff c9 75 a5 c5 dd ef e4 c5 d5 76 ed c5 d5 71 d5 08 c5 fd ee c4 c5 3d ee c4 c5 f5 ee cc c5 35 ee cc c5 fd ea c5 c5 3d ea c5 c5 f5 ea cd c5 35 ea cd c5 bd d5 c0 c5 b5 d5 c9 c5 fd 71 d0 08 c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c5 fe 7f 02 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c4 e2 79 79 74 24 20 41 89 c1 41 c1 e1 04 c4 81 49 fd 3c 0b c4 c1 7a 7f 3a f3 0f b8 c0 4d 8d 14 42 c5 ed ee d4 c5 2d ee d4 c5 e5 ee dc c5 25 ee dc c5 ed ea d5 c5 2d ea d5 c5 e5 ea dd c5 25 ea dd c5 ad d5 d2 c5 a5 d5 db c5 ed 71 d2 08 c5 e5 71 d3 08 c5 ed 67 d3 c4 e3 fd 00 d2 d8 c5 fe 7f 52 20 c5 ed 76 d4 c5 fc 50 c2 35 ff 00 00 00 44 8b 44 24 20 41 83 c0 08 c4 c1 79 6e f0 c4 e2 79 79 f6 41 89 c1 41 c1 e1 04 c4 81 49 fd 3c 0b c4 c1 7a 7f 3a f3 0f b8 c0 4d 8d 14 42 e9 c1 00 00 00 48 83 7c 24 60 00 0f 84 b5 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 2e 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 48 03 44 24 50 c5 f9 6e 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d2 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 20 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 48 ff 44 24 20 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 60 04 0f 85 58 ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00' end end
+        Y.simd_call_x64('satir_carp_kirp_indis4_avx2',satir_carp_kirp_indis4_avx2,e,128);if wide_done then mark(wide_done) end;return
+      end
+      if not arm and instruction=='avx' then
+        local satir_carp_kirp_indis4_avx='48 8b 54 24 50 48 85 d2 0f 8c 48 03 00 00 48 f7 c2 03 00 00 00 0f 85 3b 03 00 00 48 81 fa 00 04 00 00 0f 8f 2e 03 00 00 48 8b 44 24 20 48 85 c0 0f 8c 20 03 00 00 48 3d 00 00 01 00 0f 8f 14 03 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f fd 02 00 00 48 83 3c 24 00 0f 8c f2 02 00 00 48 85 d2 0f 84 e5 02 00 00 48 8b 4c 24 60 48 89 54 24 60 48 8d 14 51 4c 8b 54 24 40 45 31 db 48 83 7c 24 60 20 0f 8c f5 01 00 00 c5 fa 6f 01 c5 fa 6f 49 10 c5 fa 6f 12 c5 fa 6f 5a 10 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 49 8b 00 4c 01 d8 c4 e2 79 20 20 c4 e2 79 20 68 08 c5 f9 fd c4 c5 f1 fd cd 48 03 44 24 50 c4 e2 79 20 20 c4 e2 79 20 68 08 c5 e9 fd d4 c5 e1 fd dd 49 83 c0 08 49 ff c9 75 c6 c5 d9 ef e4 c5 d1 76 ed c5 d1 71 d5 08 c5 f9 ee c4 c5 e9 ee d4 c5 f1 ee cc c5 e1 ee dc c5 f9 ea c5 c5 e9 ea d5 c5 f1 ea cd c5 e1 ea dd c5 f9 d5 c2 c5 f1 d5 cb c5 f9 71 d0 08 c5 f1 71 d1 08 c5 f9 67 c1 4c 8b 44 24 70 c4 c1 7a 7f 00 c5 f9 76 c4 c5 f8 50 c0 89 44 24 68 49 83 c3 10 c5 fa 6f 41 20 c5 fa 6f 49 30 c5 fa 6f 52 20 c5 fa 6f 5a 30 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 3a 49 8b 00 4c 01 d8 c4 e2 79 20 20 c4 e2 79 20 68 08 c5 f9 fd c4 c5 f1 fd cd 48 03 44 24 50 c4 e2 79 20 20 c4 e2 79 20 68 08 c5 e9 fd d4 c5 e1 fd dd 49 83 c0 08 49 ff c9 75 c6 c5 d9 ef e4 c5 d1 76 ed c5 d1 71 d5 08 c5 f9 ee c4 c5 e9 ee d4 c5 f1 ee cc c5 e1 ee dc c5 f9 ea c5 c5 e9 ea d5 c5 f1 ea cd c5 e1 ea dd c5 f9 d5 c2 c5 f1 d5 cb c5 f9 71 d0 08 c5 f1 71 d1 08 c5 f9 67 c1 4c 8b 44 24 70 c4 c1 7a 7f 40 10 49 83 c0 20 4c 89 44 24 70 c5 f9 76 c4 c5 f8 50 c0 c1 e0 04 0b 44 24 68 35 ff 00 00 00 44 8b 4c 24 20 c4 c1 79 6e e9 c5 fb 70 ed 00 c5 f9 70 ed 00 4c 8b 44 24 30 41 89 c1 41 c1 e1 04 c4 81 51 fd 14 08 c4 c1 7a 7f 12 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 48 83 44 24 20 08 48 83 c1 40 48 83 c2 40 49 83 c3 10 48 83 6c 24 60 20 e9 ff fd ff ff 48 83 7c 24 60 00 0f 84 b5 00 00 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c5 fa 7e 01 c5 fa 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 2e 49 8b 00 4c 01 d8 c5 f9 6e 10 c4 e2 79 20 d2 c5 f9 fd c2 48 03 44 24 50 c5 f9 6e 10 c4 e2 79 20 d2 c5 f1 fd ca 49 83 c0 08 49 ff c9 75 d2 c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 20 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 48 ff 44 24 20 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 60 04 0f 85 58 ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00'
+        Y.simd_call_x64('satir_carp_kirp_indis4_avx',satir_carp_kirp_indis4_avx,e,128);return
+      end
+      if not arm and instruction=='sse2' then
+        local satir_carp_kirp_indis4_sse2='48 8b 54 24 50 48 85 d2 0f 8c 8e 03 00 00 48 f7 c2 03 00 00 00 0f 85 81 03 00 00 48 81 fa 00 04 00 00 0f 8f 74 03 00 00 48 8b 44 24 20 48 85 c0 0f 8c 66 03 00 00 48 3d 00 00 01 00 0f 8f 5a 03 00 00 48 89 d1 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 43 03 00 00 48 83 3c 24 00 0f 8c 38 03 00 00 48 85 d2 0f 84 2b 03 00 00 48 8b 4c 24 60 48 89 54 24 60 48 8d 14 51 4c 8b 54 24 40 45 31 db 48 83 7c 24 60 20 0f 8c 33 02 00 00 f3 0f 6f 01 f3 0f 6f 49 10 f3 0f 6f 12 f3 0f 6f 5a 10 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 58 49 8b 00 4c 01 d8 f3 0f 6f 20 66 0f 6f ec 66 0f 60 e4 66 0f 68 ed 66 0f 71 e4 08 66 0f 71 e5 08 66 0f fd c4 66 0f fd cd 48 03 44 24 50 f3 0f 6f 20 66 0f 6f ec 66 0f 60 e4 66 0f 68 ed 66 0f 71 e4 08 66 0f 71 e5 08 66 0f fd d4 66 0f fd dd 49 83 c0 08 49 ff c9 75 a8 66 0f ef e4 66 0f 76 ed 66 0f 71 d5 08 66 0f ee c4 66 0f ee d4 66 0f ee cc 66 0f ee dc 66 0f ea c5 66 0f ea d5 66 0f ea cd 66 0f ea dd 66 0f d5 c2 66 0f d5 cb 66 0f 71 d0 08 66 0f 71 d1 08 66 0f 67 c1 4c 8b 44 24 70 f3 41 0f 7f 00 66 0f 76 c4 0f 50 c0 89 44 24 68 49 83 c3 10 f3 0f 6f 41 20 f3 0f 6f 49 30 f3 0f 6f 52 20 f3 0f 6f 5a 30 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 58 49 8b 00 4c 01 d8 f3 0f 6f 20 66 0f 6f ec 66 0f 60 e4 66 0f 68 ed 66 0f 71 e4 08 66 0f 71 e5 08 66 0f fd c4 66 0f fd cd 48 03 44 24 50 f3 0f 6f 20 66 0f 6f ec 66 0f 60 e4 66 0f 68 ed 66 0f 71 e4 08 66 0f 71 e5 08 66 0f fd d4 66 0f fd dd 49 83 c0 08 49 ff c9 75 a8 66 0f ef e4 66 0f 76 ed 66 0f 71 d5 08 66 0f ee c4 66 0f ee d4 66 0f ee cc 66 0f ee dc 66 0f ea c5 66 0f ea d5 66 0f ea cd 66 0f ea dd 66 0f d5 c2 66 0f d5 cb 66 0f 71 d0 08 66 0f 71 d1 08 66 0f 67 c1 4c 8b 44 24 70 f3 41 0f 7f 40 10 49 83 c0 20 4c 89 44 24 70 66 0f 76 c4 0f 50 c0 c1 e0 04 0b 44 24 68 35 ff 00 00 00 44 8b 4c 24 20 66 41 0f 6e e9 f2 0f 70 ed 00 66 0f 70 ed 00 4c 8b 44 24 30 41 89 c1 41 c1 e1 04 f3 43 0f 6f 14 08 66 0f fd d5 f3 41 0f 7f 12 41 89 c1 41 d1 e9 41 83 e1 55 44 29 c8 41 89 c1 41 c1 e9 02 41 83 e1 33 83 e0 33 44 01 c8 41 89 c1 41 c1 e9 04 44 01 c8 83 e0 0f 4d 8d 14 42 48 83 44 24 20 08 48 83 c1 40 48 83 c2 40 49 83 c3 10 48 83 6c 24 60 20 e9 c1 fd ff ff 48 83 7c 24 60 00 0f 84 bd 00 00 00 66 0f ef e4 66 0f 76 db 66 0f 71 d3 08 f3 0f 7e 01 f3 0f 7e 0a 4c 8b 44 24 10 4c 8b 0c 24 4d 85 c9 74 36 49 8b 00 4c 01 d8 66 0f 6e 10 66 0f 60 d2 66 0f 71 e2 08 66 0f fd c2 48 03 44 24 50 66 0f 6e 10 66 0f 60 d2 66 0f 71 e2 08 66 0f fd ca 49 83 c0 08 49 ff c9 75 ca 66 0f ee c4 66 0f ee cc 66 0f ea c3 66 0f ea cb 66 0f d5 c1 66 0f 71 d0 08 66 0f 67 c4 66 0f 7e c0 4c 8b 44 24 70 41 89 00 49 83 c0 04 4c 89 44 24 70 44 8b 4c 24 20 66 45 89 0a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 48 ff 44 24 20 48 83 c1 08 48 83 c2 08 49 83 c3 04 48 83 6c 24 60 04 0f 85 50 ff ff ff 4c 89 d0 48 2b 44 24 40 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 81 c4 80 00 00 00'
+        Y.simd_call_x64('satir_carp_kirp_indis4_sse2',satir_carp_kirp_indis4_sse2,e,128);return
       end
       generate({'call','__t_satır_çarp_kırp_indis4_düz',e[3],type='i64'});return
     end
@@ -8649,34 +10679,49 @@ end
       local wide_done
       if not arm and (instruction=='avx512bw' or (instruction=='auto' and Y.avx512_auto)) then
 
-        local carp_indis4_avx512bw='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c 56 02 00 00 49 f7 c1 03 00 00 00 0f 85 49 02 00 00 49 81 f9 00 00 04 00 0f 8f 3c 02 00 00 48 85 c0 0f 8c 33 02 00 00 48 3d 00 00 01 00 0f 8f 27 02 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 10 02 00 00 4d 85 c9 0f 84 03 02 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed b8 08 00 00 00 c5 f9 6e e0 c4 e2 79 79 e4 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 49 83 f9 40 0f 8c 43 01 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 12 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 5a 01 62 a1 7d 40 ee c4 62 a1 6d 40 ee d4 62 a1 75 40 ee cc 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 6d 40 ea d5 62 a1 75 40 ea cd 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 e2 7e 48 30 c0 62 e2 7e 48 30 c9 62 f3 fd 48 3a c1 01 62 d1 fe 48 7f 00 62 f2 7d 48 27 c8 c5 f8 93 c1 25 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4c 8b 5c 24 10 4d 8d 14 42 c5 d1 fd ec c4 e3 f9 30 c9 08 c5 f8 93 c1 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4c 8b 5c 24 10 4d 8d 14 42 c5 d1 fd ec 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c0 40 49 83 e9 40 e9 b3 fe ff ff 4d 85 c9 74 63 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70'
-        if Y.x64_popcnt then carp_indis4_avx512bw='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c fe 01 00 00 49 f7 c1 03 00 00 00 0f 85 f1 01 00 00 49 81 f9 00 00 04 00 0f 8f e4 01 00 00 48 85 c0 0f 8c db 01 00 00 48 3d 00 00 01 00 0f 8f cf 01 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f b8 01 00 00 4d 85 c9 0f 84 ab 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed b8 08 00 00 00 c5 f9 6e e0 c4 e2 79 79 e4 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 49 83 f9 40 0f 8c eb 00 00 00 62 e1 ff 48 6f 01 62 e1 ff 48 6f 12 62 e1 ff 48 6f 49 01 62 e1 ff 48 6f 5a 01 62 a1 7d 40 ee c4 62 a1 6d 40 ee d4 62 a1 75 40 ee cc 62 a1 65 40 ee dc 62 a1 7d 40 ea c5 62 a1 6d 40 ea d5 62 a1 75 40 ea cd 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 e2 7e 48 30 c0 62 e2 7e 48 30 c9 62 f3 fd 48 3a c1 01 62 d1 fe 48 7f 00 62 f2 7d 48 27 c8 c5 f8 93 c1 25 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd ec c4 e3 f9 30 c9 08 c5 f8 93 c1 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd ec 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c0 40 49 83 e9 40 e9 0b ff ff ff 4d 85 c9 74 63 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70' end
-        if instruction=='avx512bw' then Y.args_push(e);hex(carp_indis4_avx512bw);return end
-        local fallback=label();wide_done=label()
+        local carp_indis4_avx512bw='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c 3d 02 00 00 49 f7 c1 03 00 00 00 0f 85 30 02 00 00 49 81 f9 00 00 04 00 0f 8f 23 02 00 00 48 85 c0 0f 8c 1a 02 00 00 48 3d 00 00 01 00 0f 8f 0e 02 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f f7 01 00 00 4d 85 c9 0f 84 ea 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed c5 fa 6f 25 d4 01 00 00 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 62 e1 fe 48 6f 35 c9 01 00 00 49 83 e9 40 0f 8c 25 01 00 00 62 e1 5d 40 ee 01 62 e1 5d 40 ee 12 62 e1 5d 40 ee 49 01 62 e1 5d 40 ee 5a 01 62 a1 7d 40 ea c5 62 a1 6d 40 ea d5 62 a1 75 40 ea cd 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 b1 7d 40 67 c1 62 f2 cd 40 36 c0 62 d1 fe 48 7f 00 62 f2 7d 48 27 c8 c5 f8 93 c1 25 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4c 8b 5c 24 10 4d 8d 14 42 c5 d1 fd ec c4 e3 f9 30 c9 08 c5 f8 93 c1 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4c 8b 5c 24 10 4d 8d 14 42 c5 d1 fd ec 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c0 40 49 83 e9 40 0f 8d db fe ff ff 49 83 c1 40 74 63 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 50 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00'
+        if Y.x64_popcnt then carp_indis4_avx512bw='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c df 01 00 00 49 f7 c1 03 00 00 00 0f 85 d2 01 00 00 49 81 f9 00 00 04 00 0f 8f c5 01 00 00 48 85 c0 0f 8c bc 01 00 00 48 3d 00 00 01 00 0f 8f b0 01 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 99 01 00 00 4d 85 c9 0f 84 8c 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed c5 fa 6f 25 76 01 00 00 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 62 e1 fe 48 6f 35 6b 01 00 00 49 83 e9 40 0f 8c c7 00 00 00 62 e1 5d 40 ee 01 62 e1 5d 40 ee 12 62 e1 5d 40 ee 49 01 62 e1 5d 40 ee 5a 01 62 a1 7d 40 ea c5 62 a1 6d 40 ea d5 62 a1 75 40 ea cd 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 b1 7d 40 67 c1 62 f2 cd 40 36 c0 62 d1 fe 48 7f 00 62 f2 7d 48 27 c8 c5 f8 93 c1 25 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd ec c4 e3 f9 30 c9 08 c5 f8 93 c1 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd ec 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c0 40 49 83 e9 40 0f 8d 39 ff ff ff 49 83 c1 40 74 63 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 50 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00' end
+        local carp_indis4_vbmi2='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c b6 01 00 00 49 f7 c1 03 00 00 00 0f 85 a9 01 00 00 49 81 f9 00 00 04 00 0f 8f 9c 01 00 00 48 85 c0 0f 8c 93 01 00 00 48 3d 00 00 01 00 0f 8f 87 01 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 70 01 00 00 4d 85 c9 0f 84 63 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 62 e2 7d 28 7b f8 62 e1 45 20 fd 3d 53 01 00 00 b8 10 00 00 00 62 62 7d 28 7b c0 62 a1 5d 40 ef e4 b8 ff 00 00 00 62 e2 7d 48 7b e8 62 e1 fe 48 6f 35 4d 01 00 00 49 83 e9 40 0f 8c 98 00 00 00 62 e1 5d 40 ee 01 62 e1 5d 40 ee 12 62 e1 5d 40 ee 49 01 62 e1 5d 40 ee 5a 01 62 a1 7d 40 ea c5 62 a1 6d 40 ea d5 62 a1 75 40 ea cd 62 a1 65 40 ea dd 62 a1 7d 40 d5 c2 62 a1 75 40 d5 cb 62 b1 7d 40 71 d0 08 62 b1 75 40 71 d1 08 62 b1 7d 40 67 c1 62 f2 cd 40 36 c0 62 d1 fe 48 7f 00 62 f2 7d 48 27 c8 62 c2 fd 29 63 3a c5 f8 93 c1 f3 0f b8 c0 4d 8d 14 42 62 81 45 20 fd f8 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c0 40 49 83 e9 40 0f 8d 68 ff ff ff 49 83 c1 40 74 64 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 62 c1 7d 08 7e fb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 60 00 00 01 00 02 00 03 00 04 00 05 00 06 00 07 00 08 00 09 00 0a 00 0b 00 0c 00 0d 00 0e 00 0f 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00'
+        if Y.x64_popcnt then
+          local no_vbmi2=label(); wide_done=label()
+          H.x64_cpu_dal(8192,no_vbmi2)
+          Y.simd_call_x64('carp_indis4_vbmi2',carp_indis4_vbmi2,e,112);jump(wide_done);mark(no_vbmi2)
+        end
+        if instruction=='avx512bw' then Y.simd_call_x64('carp_indis4_avx512bw',carp_indis4_avx512bw,e,112);if wide_done then mark(wide_done) end;return end
+        local fallback=label(); if not wide_done then wide_done=label() end
         H.x64_cpu_dal(16,fallback)
-        Y.args_push(e)
-        hex(carp_indis4_avx512bw);jump(wide_done);mark(fallback)
+        Y.simd_call_x64('carp_indis4_avx512bw',carp_indis4_avx512bw,e,112);jump(wide_done);mark(fallback)
       end
       if not arm and instruction=='auto' then
-        local fallback,done=label(),label()
+        local fallback,fallback2,done=label(),label(),label()
         H.x64_cpu_dal(4,fallback)
         instruction='avx2';generate(e);instruction='auto';jump(done);mark(fallback)
-        generate({'call','__t_çarp_kırp_indis4_düz',e[3],type='i64'});mark(done)
+        H.x64_cpu_dal(2,fallback2)
+        instruction='avx';generate(e);instruction='auto';jump(done);mark(fallback2)
+        instruction='sse2';generate(e);instruction='auto';mark(done)
         if wide_done then mark(wide_done) end;return
       end
       if not arm and (instruction=='avx2' or instruction=='avx512') then
-        Y.args_push(e)
-        local carp_indis4_avx2='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c b6 01 00 00 49 f7 c1 03 00 00 00 0f 85 a9 01 00 00 49 81 f9 00 00 04 00 0f 8f 9c 01 00 00 48 85 c0 0f 8c 93 01 00 00 48 3d 00 00 01 00 0f 8f 87 01 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 70 01 00 00 4d 85 c9 0f 84 63 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed c5 dd ef e4 c5 e5 76 db c5 e5 71 d3 08 49 83 f9 20 0f 8c c2 00 00 00 c5 fe 6f 01 c5 fe 6f 0a c5 fd ee c4 c5 f5 ee cc c5 fd ea c3 c5 f5 ea cb c5 fd d5 c1 c5 fd 71 d0 08 c5 fe 6f 49 20 c5 fe 6f 52 20 c5 f5 ee cc c5 ed ee d4 c5 f5 ea cb c5 ed ea d3 c5 f5 d5 ca c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c4 c1 7e 7f 00 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4c 8b 5c 24 10 4d 8d 14 42 c5 d1 fd 2d 91 00 00 00 48 83 c1 40 48 83 c2 40 49 83 c0 20 49 83 e9 20 e9 34 ff ff ff 4d 85 c9 74 56 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 10 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00'
-        if Y.x64_popcnt then carp_indis4_avx2='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c 8a 01 00 00 49 f7 c1 03 00 00 00 0f 85 7d 01 00 00 49 81 f9 00 00 04 00 0f 8f 70 01 00 00 48 85 c0 0f 8c 67 01 00 00 48 3d 00 00 01 00 0f 8f 5b 01 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 44 01 00 00 4d 85 c9 0f 84 37 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed c5 dd ef e4 c5 e5 76 db c5 e5 71 d3 08 49 83 f9 20 0f 8c 96 00 00 00 c5 fe 6f 01 c5 fe 6f 0a c5 fd ee c4 c5 f5 ee cc c5 fd ea c3 c5 f5 ea cb c5 fd d5 c1 c5 fd 71 d0 08 c5 fe 6f 49 20 c5 fe 6f 52 20 c5 f5 ee cc c5 ed ee d4 c5 f5 ea cb c5 ed ea d3 c5 f5 d5 ca c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c4 c1 7e 7f 00 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd 2d 91 00 00 00 48 83 c1 40 48 83 c2 40 49 83 c0 20 49 83 e9 20 e9 60 ff ff ff 4d 85 c9 74 56 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 10 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00' end
-        hex(carp_indis4_avx2);if wide_done then mark(wide_done) end;return
+        local carp_indis4_avx2='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c a8 01 00 00 49 f7 c1 03 00 00 00 0f 85 9b 01 00 00 49 81 f9 00 00 04 00 0f 8f 8e 01 00 00 48 85 c0 0f 8c 85 01 00 00 48 3d 00 00 01 00 0f 8f 79 01 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 62 01 00 00 4d 85 c9 0f 84 55 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed c5 dd ef e4 c5 e5 76 db c5 e5 71 d3 08 49 83 e9 20 0f 8c b3 00 00 00 c5 dd ee 01 c5 dd ee 0a c5 fd ea c3 c5 f5 ea cb c5 fd d5 c1 c5 fd 71 d0 08 c5 dd ee 49 20 c5 dd ee 52 20 c5 f5 ea cb c5 ed ea d3 c5 f5 d5 ca c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c4 c1 7e 7f 00 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4c 8b 5c 24 10 4d 8d 14 42 c5 d1 fd 2d 93 00 00 00 48 83 c1 40 48 83 c2 40 49 83 c0 20 49 83 e9 20 0f 8d 4d ff ff ff 49 83 c1 20 74 56 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 10 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00'
+        if not windows then carp_indis4_avx2='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c 07 03 00 00 49 f7 c1 03 00 00 00 0f 85 fa 02 00 00 49 81 f9 00 00 04 00 0f 8f ed 02 00 00 48 85 c0 0f 8c e4 02 00 00 48 3d 00 00 01 00 0f 8f d8 02 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f c1 02 00 00 4d 85 c9 0f 84 b4 02 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed c5 dd ef e4 c5 e5 76 db c5 e5 71 d3 08 c5 fa 6f 35 91 02 00 00 49 83 e9 40 0f 8c 54 01 00 00 c5 dd ee 01 c5 dd ee 0a c5 fd ea c3 c5 f5 ea cb c5 fd d5 c1 c5 fd 71 d0 08 c5 dd ee 49 20 c5 dd ee 52 20 c5 f5 ea cb c5 ed ea d3 c5 f5 d5 ca c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c4 c1 7e 7f 00 c5 fd 76 c4 c5 fc 50 c0 c5 dd ee 79 40 c5 5d ee 42 40 c5 c5 ea fb c5 3d ea c3 c5 bd d5 ff c5 c5 71 d7 08 c5 5d ee 41 60 c5 5d ee 4a 60 c5 3d ea c3 c5 35 ea cb c4 41 3d d5 c1 c4 c1 3d 71 d0 08 c4 c1 45 67 f8 c4 e3 fd 00 ff d8 c4 c1 7e 7f 78 20 c5 c5 76 fc 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4c 8b 5c 24 10 4d 8d 14 42 c5 d1 fd ee c5 fc 50 c7 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4c 8b 5c 24 10 4d 8d 14 42 c5 d1 fd ee 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c0 40 49 83 e9 40 0f 8d ac fe ff ff 49 83 c1 40 49 83 f9 20 0f 8c a9 00 00 00 c5 dd ee 01 c5 dd ee 0a c5 fd ea c3 c5 f5 ea cb c5 fd d5 c1 c5 fd 71 d0 08 c5 dd ee 49 20 c5 dd ee 52 20 c5 f5 ea cb c5 ed ea d3 c5 f5 d5 ca c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c4 c1 7e 7f 00 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4c 8b 5c 24 10 4d 8d 14 42 c5 d1 fd ee 48 83 c1 40 48 83 c2 40 49 83 c0 20 49 83 e9 20 4d 85 c9 74 56 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 10 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00' end
+        if Y.x64_popcnt then carp_indis4_avx2='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c 75 01 00 00 49 f7 c1 03 00 00 00 0f 85 68 01 00 00 49 81 f9 00 00 04 00 0f 8f 5b 01 00 00 48 85 c0 0f 8c 52 01 00 00 48 3d 00 00 01 00 0f 8f 46 01 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 2f 01 00 00 4d 85 c9 0f 84 22 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed c5 dd ef e4 c5 e5 76 db c5 e5 71 d3 08 49 83 e9 20 0f 8c 80 00 00 00 c5 dd ee 01 c5 dd ee 0a c5 fd ea c3 c5 f5 ea cb c5 fd d5 c1 c5 fd 71 d0 08 c5 dd ee 49 20 c5 dd ee 52 20 c5 f5 ea cb c5 ed ea d3 c5 f5 d5 ca c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c4 c1 7e 7f 00 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd 2d 8f 00 00 00 48 83 c1 40 48 83 c2 40 49 83 c0 20 49 83 e9 20 7d 80 49 83 c1 20 74 56 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 10 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00'; if not windows then carp_indis4_avx2='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c 76 02 00 00 49 f7 c1 03 00 00 00 0f 85 69 02 00 00 49 81 f9 00 00 04 00 0f 8f 5c 02 00 00 48 85 c0 0f 8c 53 02 00 00 48 3d 00 00 01 00 0f 8f 47 02 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f 30 02 00 00 4d 85 c9 0f 84 23 02 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 4c 8b 5c 24 10 c5 f9 6e e8 c4 e2 79 79 ed c5 dd ef e4 c5 e5 76 db c5 e5 71 d3 08 c5 fa 6f 35 00 02 00 00 49 83 e9 40 0f 8c f6 00 00 00 c5 dd ee 01 c5 dd ee 0a c5 fd ea c3 c5 f5 ea cb c5 fd d5 c1 c5 fd 71 d0 08 c5 dd ee 49 20 c5 dd ee 52 20 c5 f5 ea cb c5 ed ea d3 c5 f5 d5 ca c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c4 c1 7e 7f 00 c5 fd 76 c4 c5 fc 50 c0 c5 dd ee 79 40 c5 5d ee 42 40 c5 c5 ea fb c5 3d ea c3 c5 bd d5 ff c5 c5 71 d7 08 c5 5d ee 41 60 c5 5d ee 4a 60 c5 3d ea c3 c5 35 ea cb c4 41 3d d5 c1 c4 c1 3d 71 d0 08 c4 c1 45 67 f8 c4 e3 fd 00 ff d8 c4 c1 7e 7f 78 20 c5 c5 76 fc 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd ee c5 fc 50 c7 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd ee 48 81 c1 80 00 00 00 48 81 c2 80 00 00 00 49 83 c0 40 49 83 e9 40 0f 8d 0a ff ff ff 49 83 c1 40 49 83 f9 20 7c 7a c5 dd ee 01 c5 dd ee 0a c5 fd ea c3 c5 f5 ea cb c5 fd d5 c1 c5 fd 71 d0 08 c5 dd ee 49 20 c5 dd ee 52 20 c5 f5 ea cb c5 ed ea d3 c5 f5 d5 ca c5 f5 71 d1 08 c5 fd 67 c1 c4 e3 fd 00 c0 d8 c4 c1 7e 7f 00 c5 fd 76 c4 c5 fc 50 c0 35 ff 00 00 00 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 f3 0f b8 c0 4d 8d 14 42 c5 d1 fd ee 48 83 c1 40 48 83 c2 40 49 83 c0 20 49 83 e9 20 4d 85 c9 74 56 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 10 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00' end end
+        Y.simd_call_x64('carp_indis4_avx2',carp_indis4_avx2,e,112);if wide_done then mark(wide_done) end;return
+      end
+      if not arm and instruction=='avx' then
+        local carp_indis4_avx='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c f1 01 00 00 49 f7 c1 03 00 00 00 0f 85 e4 01 00 00 49 81 f9 00 00 04 00 0f 8f d7 01 00 00 48 85 c0 0f 8c ce 01 00 00 48 3d 00 00 01 00 0f 8f c2 01 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f ab 01 00 00 4d 85 c9 0f 84 9e 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 c5 f9 6e e8 c5 fb 70 ed 00 c5 f9 70 ed 00 c5 d9 ef e4 c5 e1 76 db c5 e1 71 d3 08 49 83 e9 20 0f 8c fc 00 00 00 c5 d9 ee 01 c5 d9 ee 0a c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 d9 ee 49 10 c5 d9 ee 52 10 c5 f1 ea cb c5 e9 ea d3 c5 f1 d5 ca c5 f1 71 d1 08 c5 f9 67 c1 c4 c1 7a 7f 00 c5 f9 76 c4 c5 f8 50 c0 c5 d9 ee 41 20 c5 d9 ee 4a 20 c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 d9 ee 49 30 c5 d9 ee 52 30 c5 f1 ea cb c5 e9 ea d3 c5 f1 d5 ca c5 f1 71 d1 08 c5 f9 67 c1 c4 c1 7a 7f 40 10 c5 f9 76 c4 c5 78 50 d8 41 c1 e3 04 44 09 d8 35 ff 00 00 00 4c 8b 5c 24 10 c1 e0 04 c4 c1 51 fd 14 03 c4 c1 7a 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4d 8d 14 42 c5 d1 fd 2d 93 00 00 00 48 83 c1 40 48 83 c2 40 49 83 c0 20 49 83 e9 20 0f 8d 04 ff ff ff 49 83 c1 20 74 56 c4 c1 79 7e eb c5 fa 7e 01 c5 fa 7e 0a c5 f9 ee c4 c5 f1 ee cc c5 f9 ea c3 c5 f1 ea cb c5 f9 d5 c1 c5 f9 71 d0 08 c5 f9 67 c4 c5 f9 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 70 eb 10 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00'
+        Y.simd_call_x64('carp_indis4_avx',carp_indis4_avx,e,112);return
+      end
+      if not arm and instruction=='sse2' then
+        local carp_indis4_sse2='4c 8b 4c 24 30 48 8b 04 24 4d 85 c9 0f 8c 18 02 00 00 49 f7 c1 03 00 00 00 0f 85 0b 02 00 00 49 81 f9 00 00 04 00 0f 8f fe 01 00 00 48 85 c0 0f 8c f5 01 00 00 48 3d 00 00 01 00 0f 8f e9 01 00 00 4c 89 c9 48 c1 e9 02 48 01 c1 48 81 f9 00 00 01 00 0f 8f d2 01 00 00 4d 85 c9 0f 84 c5 01 00 00 4c 8b 44 24 60 48 8b 4c 24 50 48 8b 54 24 40 4c 8b 54 24 20 66 0f 6e e8 f2 0f 70 ed 00 66 0f 70 ed 00 66 0f ef e4 66 0f 76 db 66 0f 71 d3 08 49 83 e9 20 0f 8c 23 01 00 00 f3 0f 6f 01 f3 0f 6f 0a 66 0f ee c4 66 0f ee cc 66 0f ea c3 66 0f ea cb 66 0f d5 c1 66 0f 71 d0 08 f3 0f 6f 49 10 f3 0f 6f 52 10 66 0f ee cc 66 0f ee d4 66 0f ea cb 66 0f ea d3 66 0f d5 ca 66 0f 71 d1 08 66 0f 67 c1 f3 41 0f 7f 00 66 0f 76 c4 0f 50 c0 f3 0f 6f 41 20 f3 0f 6f 4a 20 66 0f ee c4 66 0f ee cc 66 0f ea c3 66 0f ea cb 66 0f d5 c1 66 0f 71 d0 08 f3 0f 6f 49 30 f3 0f 6f 52 30 66 0f ee cc 66 0f ee d4 66 0f ea cb 66 0f ea d3 66 0f d5 ca 66 0f 71 d1 08 66 0f 67 c1 f3 41 0f 7f 40 10 66 0f 76 c4 44 0f 50 d8 41 c1 e3 04 44 09 d8 35 ff 00 00 00 4c 8b 5c 24 10 c1 e0 04 f3 41 0f 6f 14 03 66 0f fd d5 f3 41 0f 7f 12 c1 e8 04 41 89 c3 41 d1 eb 41 83 e3 55 44 29 d8 41 89 c3 41 c1 eb 02 41 83 e3 33 83 e0 33 44 01 d8 41 89 c3 41 c1 eb 04 44 01 d8 83 e0 0f 4d 8d 14 42 f3 0f 6f 15 94 00 00 00 66 0f fd ea 48 83 c1 40 48 83 c2 40 49 83 c0 20 49 83 e9 20 0f 8d dd fe ff ff 49 83 c1 20 74 56 66 41 0f 7e eb f3 0f 7e 01 f3 0f 7e 0a 66 0f ee c4 66 0f ee cc 66 0f ea c3 66 0f ea cb 66 0f d5 c1 66 0f 71 d0 08 66 0f 67 c4 66 0f 7e c0 41 89 00 66 45 89 1a 85 c0 0f 95 c0 0f b6 c0 4d 8d 14 42 41 ff c3 48 83 c1 08 48 83 c2 08 49 83 c0 04 49 83 e9 04 75 af 4c 89 d0 48 2b 44 24 20 48 d1 e8 eb 0b 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 83 c4 70 eb 10 08 00 08 00 08 00 08 00 08 00 08 00 08 00 08 00'
+        Y.simd_call_x64('carp_indis4_sse2',carp_indis4_sse2,e,112);return
       end
       if arm and instruction=='neon' then
         if not e.yb_hazir then
           Y.args_push(e)
           for r=#e[3]-1,0,-1 do pop(r) end
         end
-        local carp_indis4_neon='7f 00 00 f1 ab 09 00 54 7f 04 40 f2 61 09 00 54 7f 00 41 f1 2c 09 00 54 df 00 00 f1 eb 08 00 54 df 40 40 f1 ac 08 00 54 c7 08 43 8b ff 40 40 f1 4c 08 00 54 07 00 80 d2 c3 07 00 b4 30 08 00 9c d1 0c 02 4e 12 85 00 4f 7f 80 00 f1 2b 05 00 54 20 04 c1 ac 42 0c c1 ac 00 28 21 2e 20 28 21 6e 42 28 21 2e 62 28 21 6e 01 c0 22 2e 03 c0 22 6e 20 84 08 0f 60 84 08 4f 21 08 c1 ac 43 10 c1 ac 21 28 21 2e 41 28 21 6e 63 28 21 2e 83 28 21 6e 22 c0 23 2e 24 c0 23 6e 41 84 08 0f 81 84 08 4f 00 04 81 ac 00 8c a0 4e 21 8c a1 4e 02 28 61 0e 22 28 61 4e 42 1c 30 4e 43 58 20 4e 42 b8 71 4e 63 b8 31 4e 48 3c 02 0e 69 3c 01 0e a4 78 e8 3c 84 84 71 4e 8a 04 07 8b 44 01 80 3d e7 00 09 8b c6 20 00 91 31 86 72 4e 63 80 00 d1 d7 ff ff 17 03 02 00 b4 20 84 40 fc 41 84 40 fc 00 28 21 2e 21 28 21 2e 00 c0 21 2e 00 84 08 0f 00 44 00 bc 08 00 26 1e 8a 04 07 8b 46 01 00 79 1f 01 00 71 e7 04 87 9a c6 04 00 91 63 10 00 d1 f1 ff ff 17 e0 03 07 aa 07 00 00 14 00 00 80 92 05 00 00 14 01 00 02 00 04 00 08 00 10 00 20 00 40 00 80 00'
-        hex(carp_indis4_neon);return
+        local carp_indis4_neon='7f 00 00 f1 8b 11 00 54 7f 04 40 f2 41 11 00 54 7f 00 41 f1 0c 11 00 54 df 00 00 f1 cb 10 00 54 df 40 40 f1 8c 10 00 54 c7 08 43 8b ff 40 40 f1 2c 10 00 54 07 00 80 d2 a3 0f 00 b4 10 10 00 9c d1 0c 02 4e 12 85 00 4f 63 00 01 f1 6b 08 00 54 20 04 c1 ac 42 0c c1 ac 24 14 c1 ac 46 1c c1 ac 00 28 21 2e 21 28 21 2e 42 28 21 2e 63 28 21 2e 00 c0 22 2e 21 c0 23 2e 00 58 01 4e 84 28 21 2e a5 28 21 2e c6 28 21 2e e7 28 21 2e 84 c0 26 2e a5 c0 27 2e 84 58 05 4e 00 10 81 ac 00 8c a0 4e 84 8c a4 4e 13 18 44 4e 73 1e 30 4e 73 ba 71 4e 68 3e 02 0e 20 04 c1 ac 42 0c c1 ac 24 14 c1 ac 46 1c c1 ac 00 28 21 2e 21 28 21 2e 42 28 21 2e 63 28 21 2e 00 c0 22 2e 21 c0 23 2e 00 58 01 4e 84 28 21 2e a5 28 21 2e c6 28 21 2e e7 28 21 2e 84 c0 26 2e a5 c0 27 2e 84 58 05 4e 00 10 81 ac 00 8c a0 4e 84 8c a4 4e 14 18 44 4e 94 1e 30 4e 94 ba 71 4e 89 3e 02 0e 0a 1d 00 12 a3 78 ea 3c 2a 1d 00 12 a2 78 ea 3c 63 84 71 4e 31 86 72 4e 8a 04 07 8b 43 01 80 3d e7 20 48 8b 42 84 71 4e 31 86 72 4e 8a 04 07 8b 42 01 80 3d e7 20 49 8b 63 00 01 f1 ea f7 ff 54 63 80 00 b1 4b 04 00 54 20 04 c1 ac 42 0c c1 ac 24 14 c1 ac 46 1c c1 ac 00 28 21 2e 21 28 21 2e 42 28 21 2e 63 28 21 2e 00 c0 22 2e 21 c0 23 2e 00 58 01 4e 84 28 21 2e a5 28 21 2e c6 28 21 2e e7 28 21 2e 84 c0 26 2e a5 c0 27 2e 84 58 05 4e 00 10 81 ac 00 8c a0 4e 84 8c a4 4e 02 18 44 4e 42 1c 30 4e 42 b8 71 4e 48 3c 02 0e 09 1d 00 12 a3 78 e9 3c 63 84 71 4e 8a 04 07 8b 43 01 80 3d e7 20 48 8b 31 86 72 4e 63 80 00 d1 63 80 00 b1 20 02 00 54 26 3e 02 0e 20 84 40 fc 41 84 40 fc 00 28 21 2e 21 28 21 2e 00 c0 21 2e 00 84 08 0f 00 44 00 bc 08 00 26 1e 8a 04 07 8b 46 01 00 79 1f 01 00 71 e7 04 87 9a c6 04 00 91 63 10 00 f1 41 fe ff 54 e0 03 07 aa 07 00 00 14 00 00 80 92 05 00 00 14 01 01 02 01 04 01 08 01 10 01 20 01 40 01 80 01'
+        Y.simd_call_arm('carp_indis4_neon',carp_indis4_neon);return
       end
       generate({'call','__t_çarp_kırp_indis4_düz',e[3],type='i64'});return
     end
@@ -8689,9 +10734,9 @@ end
         generate({'call','__t_seyrek_karma_indis_düz',e[3],type='i64'});mark(done);return
       end
       if not arm and (instruction=='avx2' or instruction=='avx512' or instruction=='avx512bw') then
-        Y.args_push(e)
-        local mixed_sparse_avx2='48 83 7c 24 20 20 0f 85 7a 01 00 00 48 83 7c 24 30 00 0f 8c 6e 01 00 00 48 f7 44 24 30 03 00 00 00 0f 85 5f 01 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 52 01 00 00 48 8b 4c 24 30 48 c1 e9 02 49 39 c9 0f 8f 40 01 00 00 48 83 ec 20 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 48 8b 84 24 90 00 00 00 4c 8b 44 24 60 48 8b 54 24 70 4c 8b 94 24 80 00 00 00 4c 8b 5c 24 30 c4 c1 7e 6f 00 c4 c1 7e 6f 48 20 c4 c1 7e 6f 50 40 c4 c1 7e 6f 58 60 c5 d5 75 ed c5 d5 71 d5 0f 4d 85 c9 74 58 41 0f b7 0b c4 c1 79 6e 24 8a 48 8b 0c ca f6 c1 01 75 6b c4 e2 7d 58 e4 c4 e2 5d 04 31 c5 cd f5 f5 c5 fd fe c6 c4 e2 5d 04 71 20 c5 cd f5 f5 c5 f5 fe ce c4 e2 5d 04 71 40 c5 cd f5 f5 c5 ed fe d6 c4 e2 5d 04 71 60 c5 cd f5 f5 c5 e5 fe de 49 83 c3 02 49 ff c9 75 a8 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fa 6f 34 24 c5 fa 6f 7c 24 10 48 83 c4 20 31 c0 eb 76 48 ff c9 c4 e2 79 30 e4 c5 f9 70 fc 55 c4 e2 7d 58 e4 c4 e2 7d 58 ff c5 dd f5 31 c5 fd fe c6 c5 dd f5 71 20 c5 f5 fe ce c5 dd f5 71 40 c5 ed fe d6 c5 dd f5 71 60 c5 e5 fe de c5 c5 f5 b1 80 00 00 00 c5 fd fe c6 c5 c5 f5 b1 a0 00 00 00 c5 f5 fe ce c5 c5 f5 b1 c0 00 00 00 c5 ed fe d6 c5 c5 f5 b1 e0 00 00 00 c5 e5 fe de e9 62 ff ff ff 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00'
-        hex(mixed_sparse_avx2);return
+        local mixed_sparse_avx2='48 83 7c 24 20 20 0f 85 1e 04 00 00 48 83 7c 24 30 00 0f 8c 12 04 00 00 48 f7 44 24 30 03 00 00 00 0f 85 03 04 00 00 4c 8b 0c 24 4d 85 c9 0f 8c f6 03 00 00 48 8b 4c 24 30 48 c1 e9 02 49 39 c9 0f 8f e4 03 00 00 48 83 ec 30 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 48 8b 94 24 80 00 00 00 4c 8b 94 24 90 00 00 00 4c 8b 5c 24 40 49 83 f9 04 7c 53 41 8b 03 0f b7 c8 c1 e8 10 48 8b 0c ca 4c 8b 04 c2 48 83 e1 fe 49 83 e0 fe 0f 18 09 0f 18 49 40 41 0f 18 08 41 0f 18 48 40 41 8b 43 04 0f b7 c8 c1 e8 10 48 8b 0c ca 4c 8b 04 c2 48 83 e1 fe 49 83 e0 fe 0f 18 09 0f 18 49 40 41 0f 18 08 41 0f 18 48 40 4c 8b 44 24 70 c4 c1 7e 6f 00 c4 c1 7e 6f 48 20 c4 c1 7e 6f 50 40 c4 c1 7e 6f 58 60 c5 d5 75 ed c5 d5 71 d5 0f 49 83 e9 02 0f 8c da 00 00 00 41 8b 03 0f b7 c8 c1 e8 10 41 89 c0 c4 c2 7d 58 24 8a c4 82 7d 58 3c 82 48 8b 0c ca 4e 8b 04 c2 48 89 c8 4c 09 c0 a8 01 0f 85 a3 01 00 00 c4 e2 5d 04 31 c4 42 45 04 00 c5 cd f5 f5 c5 3d f5 c5 c5 bd fe f6 c5 fd fe c6 c4 e2 5d 04 71 20 c4 42 45 04 40 20 c5 cd f5 f5 c5 3d f5 c5 c5 bd fe f6 c5 f5 fe ce c4 e2 5d 04 71 40 c4 42 45 04 40 40 c5 cd f5 f5 c5 3d f5 c5 c5 bd fe f6 c5 ed fe d6 c4 e2 5d 04 71 60 c4 42 45 04 40 60 c5 cd f5 f5 c5 3d f5 c5 c5 bd fe f6 c5 e5 fe de 49 83 f9 04 7c 2a 41 8b 43 08 0f b7 c8 c1 e8 10 48 8b 0c ca 4c 8b 04 c2 48 83 e1 fe 49 83 e0 fe 0f 18 09 0f 18 49 40 41 0f 18 08 41 0f 18 48 40 49 83 c3 04 49 83 e9 02 0f 8d 26 ff ff ff 49 83 c1 02 0f 84 b6 00 00 00 41 0f b7 0b c4 c2 7d 58 24 8a 48 8b 0c ca f6 c1 01 75 39 c4 e2 5d 04 31 c5 cd f5 f5 c5 fd fe c6 c4 e2 5d 04 71 20 c5 cd f5 f5 c5 f5 fe ce c4 e2 5d 04 71 40 c5 cd f5 f5 c5 ed fe d6 c4 e2 5d 04 71 60 c5 cd f5 f5 c5 e5 fe de eb 6a 48 ff c9 c4 e2 79 30 e4 c5 f9 70 f4 55 c4 e2 7d 58 e4 c4 e2 7d 58 f6 c5 5d f5 01 c5 bd fe c0 c5 5d f5 41 20 c5 bd fe c9 c5 5d f5 41 40 c5 bd fe d2 c5 5d f5 41 60 c5 bd fe db c5 4d f5 81 80 00 00 00 c5 bd fe c0 c5 4d f5 81 a0 00 00 00 c5 bd fe c9 c5 4d f5 81 c0 00 00 00 c5 bd fe d2 c5 4d f5 81 e0 00 00 00 c5 bd fe db 48 8b 84 24 a0 00 00 00 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 48 83 c4 30 31 c0 e9 68 01 00 00 f6 c1 01 75 39 c4 e2 5d 04 31 c5 cd f5 f5 c5 fd fe c6 c4 e2 5d 04 71 20 c5 cd f5 f5 c5 f5 fe ce c4 e2 5d 04 71 40 c5 cd f5 f5 c5 ed fe d6 c4 e2 5d 04 71 60 c5 cd f5 f5 c5 e5 fe de eb 6a 48 ff c9 c4 e2 79 30 e4 c5 f9 70 f4 55 c4 e2 7d 58 e4 c4 e2 7d 58 f6 c5 5d f5 01 c5 bd fe c0 c5 5d f5 41 20 c5 bd fe c9 c5 5d f5 41 40 c5 bd fe d2 c5 5d f5 41 60 c5 bd fe db c5 4d f5 81 80 00 00 00 c5 bd fe c0 c5 4d f5 81 a0 00 00 00 c5 bd fe c9 c5 4d f5 81 c0 00 00 00 c5 bd fe d2 c5 4d f5 81 e0 00 00 00 c5 bd fe db 41 f6 c0 01 75 3c c4 c2 45 04 30 c5 cd f5 f5 c5 fd fe c6 c4 c2 45 04 70 20 c5 cd f5 f5 c5 f5 fe ce c4 c2 45 04 70 40 c5 cd f5 f5 c5 ed fe d6 c4 c2 45 04 70 60 c5 cd f5 f5 c5 e5 fe de e9 e1 fd ff ff 49 ff c8 c4 e2 79 30 ff c5 f9 70 f7 55 c4 e2 7d 58 ff c4 e2 7d 58 f6 c4 41 45 f5 00 c5 bd fe c0 c4 41 45 f5 40 20 c5 bd fe c9 c4 41 45 f5 40 40 c5 bd fe d2 c4 41 45 f5 40 60 c5 bd fe db c4 41 4d f5 80 80 00 00 00 c5 bd fe c0 c4 41 4d f5 80 a0 00 00 00 c5 bd fe c9 c4 41 4d f5 80 c0 00 00 00 c5 bd fe d2 c4 41 4d f5 80 e0 00 00 00 c5 bd fe db e9 6a fd ff ff 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00'
+        if not windows then mixed_sparse_avx2='48 83 7c 24 20 20 0f 85 13 04 00 00 48 83 7c 24 30 00 0f 8c 07 04 00 00 48 f7 44 24 30 03 00 00 00 0f 85 f8 03 00 00 4c 8b 0c 24 4d 85 c9 0f 8c eb 03 00 00 48 8b 4c 24 30 48 c1 e9 02 49 39 c9 0f 8f d9 03 00 00 48 8b 54 24 50 4c 8b 54 24 60 4c 8b 5c 24 10 49 83 f9 04 7c 53 41 8b 03 0f b7 c8 c1 e8 10 48 8b 0c ca 4c 8b 04 c2 48 83 e1 fe 49 83 e0 fe 0f 18 09 0f 18 49 40 41 0f 18 08 41 0f 18 48 40 41 8b 43 04 0f b7 c8 c1 e8 10 48 8b 0c ca 4c 8b 04 c2 48 83 e1 fe 49 83 e0 fe 0f 18 09 0f 18 49 40 41 0f 18 08 41 0f 18 48 40 4c 8b 44 24 40 c4 c1 7e 6f 00 c4 c1 7e 6f 48 20 c4 c1 7e 6f 50 40 c4 c1 7e 6f 58 60 c4 41 3d ef c0 c4 41 35 ef c9 c4 41 2d ef d2 c4 41 25 ef db c5 d5 75 ed c5 d5 71 d5 0f 49 83 e9 02 0f 8c de 00 00 00 41 8b 03 0f b7 c8 c1 e8 10 41 89 c0 c4 c2 7d 58 24 8a c4 82 7d 58 3c 82 48 8b 0c ca 4e 8b 04 c2 48 89 c8 4c 09 c0 a8 01 0f 85 9f 01 00 00 c4 e2 5d 04 31 c4 42 45 04 20 c4 62 5d 04 69 20 c4 42 45 04 70 20 c5 cd f5 f5 c5 1d f5 e5 c5 15 f5 ed c5 0d f5 f5 c5 fd fe c6 c4 41 3d fe c4 c5 95 fe c9 c4 41 35 fe ce c4 e2 5d 04 71 40 c4 42 45 04 60 40 c4 62 5d 04 69 60 c4 42 45 04 70 60 c5 cd f5 f5 c5 1d f5 e5 c5 15 f5 ed c5 0d f5 f5 c5 ed fe d6 c4 41 2d fe d4 c5 95 fe db c4 41 25 fe de 49 83 f9 04 7c 2a 41 8b 43 08 0f b7 c8 c1 e8 10 48 8b 0c ca 4c 8b 04 c2 48 83 e1 fe 49 83 e0 fe 0f 18 09 0f 18 49 40 41 0f 18 08 41 0f 18 48 40 49 83 c3 04 49 83 e9 02 0f 8d 22 ff ff ff 49 83 c1 02 0f 84 b6 00 00 00 41 0f b7 0b c4 c2 7d 58 24 8a 48 8b 0c ca f6 c1 01 75 39 c4 e2 5d 04 31 c5 cd f5 f5 c5 fd fe c6 c4 e2 5d 04 71 20 c5 cd f5 f5 c5 f5 fe ce c4 e2 5d 04 71 40 c5 cd f5 f5 c5 ed fe d6 c4 e2 5d 04 71 60 c5 cd f5 f5 c5 e5 fe de eb 6a 48 ff c9 c4 e2 79 30 e4 c5 f9 70 f4 55 c4 e2 7d 58 e4 c4 e2 7d 58 f6 c5 5d f5 21 c5 9d fe c0 c5 5d f5 61 20 c5 9d fe c9 c5 5d f5 61 40 c5 9d fe d2 c5 5d f5 61 60 c5 9d fe db c5 4d f5 a1 80 00 00 00 c5 9d fe c0 c5 4d f5 a1 a0 00 00 00 c5 9d fe c9 c5 4d f5 a1 c0 00 00 00 c5 9d fe d2 c5 4d f5 a1 e0 00 00 00 c5 9d fe db c5 bd fe c0 c5 b5 fe c9 c5 ad fe d2 c5 a5 fe db 48 8b 44 24 70 c5 fe 7f 00 c5 fe 7f 48 20 c5 fe 7f 50 40 c5 fe 7f 58 60 31 c0 e9 68 01 00 00 f6 c1 01 75 39 c4 e2 5d 04 31 c5 cd f5 f5 c5 fd fe c6 c4 e2 5d 04 71 20 c5 cd f5 f5 c5 f5 fe ce c4 e2 5d 04 71 40 c5 cd f5 f5 c5 ed fe d6 c4 e2 5d 04 71 60 c5 cd f5 f5 c5 e5 fe de eb 6a 48 ff c9 c4 e2 79 30 e4 c5 f9 70 f4 55 c4 e2 7d 58 e4 c4 e2 7d 58 f6 c5 5d f5 21 c5 9d fe c0 c5 5d f5 61 20 c5 9d fe c9 c5 5d f5 61 40 c5 9d fe d2 c5 5d f5 61 60 c5 9d fe db c5 4d f5 a1 80 00 00 00 c5 9d fe c0 c5 4d f5 a1 a0 00 00 00 c5 9d fe c9 c5 4d f5 a1 c0 00 00 00 c5 9d fe d2 c5 4d f5 a1 e0 00 00 00 c5 9d fe db 41 f6 c0 01 75 3c c4 c2 45 04 30 c5 cd f5 f5 c5 fd fe c6 c4 c2 45 04 70 20 c5 cd f5 f5 c5 f5 fe ce c4 c2 45 04 70 40 c5 cd f5 f5 c5 ed fe d6 c4 c2 45 04 70 60 c5 cd f5 f5 c5 e5 fe de e9 e9 fd ff ff 49 ff c8 c4 e2 79 30 ff c5 f9 70 f7 55 c4 e2 7d 58 ff c4 e2 7d 58 f6 c4 41 45 f5 20 c5 9d fe c0 c4 41 45 f5 60 20 c5 9d fe c9 c4 41 45 f5 60 40 c5 9d fe d2 c4 41 45 f5 60 60 c5 9d fe db c4 41 4d f5 a0 80 00 00 00 c5 9d fe c0 c4 41 4d f5 a0 a0 00 00 00 c5 9d fe c9 c4 41 4d f5 a0 c0 00 00 00 c5 9d fe d2 c4 41 4d f5 a0 e0 00 00 00 c5 9d fe db e9 72 fd ff ff 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00' end
+        Y.simd_call_x64('mixed_sparse_avx2',mixed_sparse_avx2,e,128);return
       end
       generate({'call','__t_seyrek_karma_indis_düz',e[3],type='i64'});return
     end
@@ -8719,7 +10764,7 @@ end
       end
       if not arm and (instruction=='avx2' or instruction=='avx512' or instruction=='avx512bw') then
         Y.args_push(e)
-        local prepacked_dense16_avx2='48 83 3c 24 10 0f 85 94 00 00 00 4c 8b 4c 24 10 4d 85 c9 0f 8c 86 00 00 00 49 f7 c1 03 00 00 00 75 7d 48 8b 44 24 50 48 8b 4c 24 40 48 8b 54 24 30 4c 8b 44 24 20 c4 c1 7e 6f 00 c4 c1 7e 6f 48 20 4d 85 c9 74 4c c5 f9 6e 11 c4 e2 79 30 d2 c5 f9 70 da 55 c4 e2 7d 58 d2 c4 e2 7d 58 db c5 ed f5 22 c5 ed f5 6a 20 c5 fd fe c4 c5 f5 fe cd c5 e5 f5 62 40 c5 e5 f5 6a 60 c5 fd fe c4 c5 f5 fe cd 48 83 c1 04 48 81 c2 80 00 00 00 49 83 e9 04 75 b4 c5 fe 7f 00 c5 fe 7f 48 20 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 60'
+        local prepacked_dense16_avx2='48 83 3c 24 10 0f 85 22 01 00 00 4c 8b 4c 24 10 4d 85 c9 0f 8c 14 01 00 00 49 f7 c1 03 00 00 00 0f 85 07 01 00 00 48 8b 44 24 50 48 8b 4c 24 40 48 8b 54 24 30 4c 8b 44 24 20 c4 c1 7e 6f 00 c4 c1 7e 6f 48 20 49 83 e9 08 0f 8c 90 00 00 00 c4 e2 79 30 11 c4 e2 7d 58 da c5 e5 f5 22 c5 e5 f5 6a 20 c5 fd fe c4 c5 f5 fe cd c5 f9 70 da 55 c4 e2 7d 58 db c5 e5 f5 62 40 c5 e5 f5 6a 60 c5 fd fe c4 c5 f5 fe cd c5 f9 70 da aa c4 e2 7d 58 db c5 e5 f5 a2 80 00 00 00 c5 e5 f5 aa a0 00 00 00 c5 fd fe c4 c5 f5 fe cd c5 f9 70 da ff c4 e2 7d 58 db c5 e5 f5 a2 c0 00 00 00 c5 e5 f5 aa e0 00 00 00 c5 fd fe c4 c5 f5 fe cd 48 83 c1 08 48 81 c2 00 01 00 00 49 83 e9 08 0f 8d 70 ff ff ff 49 83 c1 08 74 3b c5 f9 6e 11 c4 e2 79 30 d2 c5 f9 70 da 55 c4 e2 7d 58 d2 c4 e2 7d 58 db c5 ed f5 22 c5 ed f5 6a 20 c5 fd fe c4 c5 f5 fe cd c5 e5 f5 62 40 c5 e5 f5 6a 60 c5 fd fe c4 c5 f5 fe cd c5 fe 7f 00 c5 fe 7f 48 20 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 c4 60'
         hex(prepacked_dense16_avx2);return
       end
       generate({'call','__t_yoğun_çift_düz',e[3],type='i64'});return
@@ -8729,22 +10774,40 @@ end
       if not arm and (instruction=='avx512' or instruction=='avx512bw' or (instruction=='auto' and Y.avx512_auto)) then
         local fallback=label();wide_done=label()
         H.x64_cpu_dal(128,fallback)
-        Y.args_push(e)
-        local seyrek_indis_vnni='4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c a1 01 00 00 48 f7 44 24 30 03 00 00 00 0f 85 92 01 00 00 4d 85 d2 0f 8e 89 01 00 00 49 f7 c2 0f 00 00 00 0f 85 7c 01 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 6f 01 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 5d 01 00 00 49 83 fa 20 0f 85 69 01 00 00 4c 8b 44 24 40 62 c1 7e 48 6f 00 62 c1 7e 48 6f 48 01 62 a1 6d 40 ef d2 62 a1 65 40 ef db 62 a1 5d 40 ef e4 62 a1 55 40 ef ed 62 a1 4d 40 ef f6 62 a1 45 40 ef ff 48 8b 54 24 60 4c 8b 54 24 50 48 8b 4c 24 10 49 83 f9 04 0f 8c 90 00 00 00 44 0f b7 19 44 0f b7 41 02 0f b7 41 04 62 b2 7d 48 58 04 9a 62 b2 7d 48 58 0c 82 62 f2 7d 48 58 14 82 49 c1 e3 07 49 c1 e0 07 48 c1 e0 07 4d 01 d3 4d 01 d0 4c 01 d0 62 c2 7d 48 50 03 62 c2 7d 48 50 4b 01 44 0f b7 59 06 62 c2 75 48 50 10 62 c2 75 48 50 58 01 62 b2 7d 48 58 1c 9a 49 c1 e3 07 4d 01 d3 62 e2 6d 48 50 20 62 e2 6d 48 50 68 01 62 c2 65 48 50 33 62 c2 65 48 50 7b 01 48 83 c1 08 49 83 e9 04 49 83 f9 04 0f 8d 70 ff ff ff 4d 85 c9 74 28 44 0f b7 19 62 b2 7d 48 58 04 9a 49 c1 e3 07 4d 01 d3 62 c2 7d 48 50 03 62 c2 7d 48 50 4b 01 48 83 c1 02 49 ff c9 75 d8 62 a1 7d 40 fe c2 62 a1 75 40 fe cb 62 a1 4d 40 fe e4 62 a1 45 40 fe ed 62 a1 7d 40 fe c4 62 a1 75 40 fe cd 48 8b 44 24 70 62 e1 7e 48 7f 00 62 e1 7e 48 7f 48 01 31 c0 c5 f8 77 48 81 c4 80 00 00 00 e9 7d 01 00 00 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00 e9 67 01 00 00 56 57 48 8b 84 24 80 00 00 00 48 8b 54 24 70 48 8b 74 24 60 4a 8d 3c 95 00 00 00 00 49 f7 c2 1f 00 00 00 0f 85 dd 00 00 00 4c 8b 44 24 50 62 d1 7e 48 6f 00 62 d1 7e 48 6f 48 01 48 81 44 24 50 80 00 00 00 62 f1 65 48 ef db 62 f1 5d 48 ef e4 48 8b 4c 24 20 4c 8b 4c 24 10 49 f7 c1 01 00 00 00 74 25 44 0f b7 19 62 b2 7d 48 58 14 9a 4c 0f af df 62 b2 6d 48 50 04 1e 62 b2 6d 48 50 4c 1e 01 48 83 c1 02 49 ff c9 4d 85 c9 74 47 44 0f b7 19 44 0f b7 41 02 62 b2 7d 48 58 14 9a 62 b2 7d 48 58 2c 82 4c 0f af df 4c 0f af c7 62 b2 6d 48 50 04 1e 62 b2 6d 48 50 4c 1e 01 62 b2 55 48 50 1c 06 62 b2 55 48 50 64 06 01 48 83 c1 04 49 83 e9 02 75 b9 62 f1 7d 48 fe c3 62 f1 75 48 fe cc 62 f1 7e 48 7f 00 62 f1 7e 48 7f 48 01 48 81 c6 80 00 00 00 48 05 80 00 00 00 49 83 ea 20 0f 85 25 ff ff ff eb 53 4c 8b 44 24 50 62 d1 7e 48 6f 00 48 83 44 24 50 40 48 8b 4c 24 20 4c 8b 4c 24 10 4d 85 c9 74 1f 44 0f b7 19 62 b2 7d 48 58 14 9a 4c 0f af df 62 b2 6d 48 50 04 1e 48 83 c1 02 49 ff c9 75 e1 62 f1 7e 48 7f 00 48 83 c6 40 48 83 c0 40 49 83 ea 10 75 ad 31 c0 c5 f8 77 5f 5e 48 81 c4 80 00 00 00'
-        hex(seyrek_indis_vnni);jump(wide_done);mark(fallback)
+        local seyrek_indis_vnni='4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c 66 02 00 00 48 f7 44 24 30 03 00 00 00 0f 85 57 02 00 00 4d 85 d2 0f 8e 4e 02 00 00 49 f7 c2 0f 00 00 00 0f 85 41 02 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 34 02 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 22 02 00 00 49 83 fa 20 0f 85 2e 02 00 00 48 8b 54 24 60 4c 8b 54 24 50 48 8b 4c 24 10 49 83 f9 04 7c 59 4c 8b 01 45 0f b7 d8 49 c1 e8 10 41 0f b7 c0 49 c1 e8 10 49 c1 e3 07 48 c1 e0 07 4d 01 d3 4c 01 d0 41 0f 18 0b 41 0f 18 4b 40 0f 18 08 0f 18 48 40 45 0f b7 d8 49 c1 e8 10 49 c1 e3 07 49 c1 e0 07 4d 01 d3 4d 01 d0 41 0f 18 0b 41 0f 18 4b 40 41 0f 18 08 41 0f 18 48 40 4c 8b 44 24 40 62 c1 7e 48 6f 00 62 c1 7e 48 6f 48 01 62 a1 6d 40 ef d2 62 a1 65 40 ef db 62 a1 5d 40 ef e4 62 a1 55 40 ef ed 62 a1 4d 40 ef f6 62 a1 45 40 ef ff 49 83 e9 04 0f 8c f5 00 00 00 4c 8b 01 45 0f b7 d8 49 c1 e8 10 41 0f b7 c0 49 c1 e8 10 62 b2 7d 48 58 04 9a 62 f2 7d 48 58 0c 82 49 c1 e3 07 48 c1 e0 07 4d 01 d3 4c 01 d0 62 c2 7d 48 50 03 62 c2 7d 48 50 4b 01 45 0f b7 d8 49 c1 e8 10 62 e2 75 48 50 10 62 e2 75 48 50 58 01 62 b2 7d 48 58 14 9a 62 b2 7d 48 58 1c 82 49 c1 e3 07 49 c1 e0 07 4d 01 d3 4d 01 d0 62 c2 6d 48 50 23 62 c2 6d 48 50 6b 01 62 c2 65 48 50 30 62 c2 65 48 50 78 01 49 83 f9 04 7c 5a 4c 8b 41 08 45 0f b7 d8 49 c1 e8 10 41 0f b7 c0 49 c1 e8 10 49 c1 e3 07 48 c1 e0 07 4d 01 d3 4c 01 d0 41 0f 18 0b 41 0f 18 4b 40 0f 18 08 0f 18 48 40 45 0f b7 d8 49 c1 e8 10 49 c1 e3 07 49 c1 e0 07 4d 01 d3 4d 01 d0 41 0f 18 0b 41 0f 18 4b 40 41 0f 18 08 41 0f 18 48 40 48 83 c1 08 49 83 e9 04 0f 8d 0b ff ff ff 49 83 c1 04 74 28 44 0f b7 19 62 b2 7d 48 58 04 9a 49 c1 e3 07 4d 01 d3 62 c2 7d 48 50 03 62 c2 7d 48 50 4b 01 48 83 c1 02 49 ff c9 75 d8 62 a1 7d 40 fe c2 62 a1 75 40 fe cb 62 a1 4d 40 fe e4 62 a1 45 40 fe ed 62 a1 7d 40 fe c4 62 a1 75 40 fe cd 48 8b 44 24 70 62 e1 7e 48 7f 00 62 e1 7e 48 7f 48 01 31 c0 c5 f8 77 48 81 c4 80 00 00 00 e9 7d 01 00 00 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00 e9 67 01 00 00 56 57 48 8b 84 24 80 00 00 00 48 8b 54 24 70 48 8b 74 24 60 4a 8d 3c 95 00 00 00 00 49 f7 c2 1f 00 00 00 0f 85 dd 00 00 00 4c 8b 44 24 50 62 d1 7e 48 6f 00 62 d1 7e 48 6f 48 01 48 81 44 24 50 80 00 00 00 62 f1 65 48 ef db 62 f1 5d 48 ef e4 48 8b 4c 24 20 4c 8b 4c 24 10 49 f7 c1 01 00 00 00 74 25 44 0f b7 19 62 b2 7d 48 58 14 9a 4c 0f af df 62 b2 6d 48 50 04 1e 62 b2 6d 48 50 4c 1e 01 48 83 c1 02 49 ff c9 4d 85 c9 74 47 44 0f b7 19 44 0f b7 41 02 62 b2 7d 48 58 14 9a 62 b2 7d 48 58 2c 82 4c 0f af df 4c 0f af c7 62 b2 6d 48 50 04 1e 62 b2 6d 48 50 4c 1e 01 62 b2 55 48 50 1c 06 62 b2 55 48 50 64 06 01 48 83 c1 04 49 83 e9 02 75 b9 62 f1 7d 48 fe c3 62 f1 75 48 fe cc 62 f1 7e 48 7f 00 62 f1 7e 48 7f 48 01 48 81 c6 80 00 00 00 48 05 80 00 00 00 49 83 ea 20 0f 85 25 ff ff ff eb 53 4c 8b 44 24 50 62 d1 7e 48 6f 00 48 83 44 24 50 40 48 8b 4c 24 20 4c 8b 4c 24 10 4d 85 c9 74 1f 44 0f b7 19 62 b2 7d 48 58 14 9a 4c 0f af df 62 b2 6d 48 50 04 1e 48 83 c1 02 49 ff c9 75 e1 62 f1 7e 48 7f 00 48 83 c6 40 48 83 c0 40 49 83 ea 10 75 ad 31 c0 c5 f8 77 5f 5e 48 81 c4 80 00 00 00'
+        Y.simd_call_x64('seyrek_indis_vnni',seyrek_indis_vnni,e,128);jump(wide_done);mark(fallback)
+      end
+      if not arm and (instruction=='avx512bw' or (instruction=='auto' and Y.avx512_auto)) then
+        local seyrek_indis_avx512bw='4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c 95 03 00 00 48 f7 44 24 30 03 00 00 00 0f 85 86 03 00 00 4d 85 d2 0f 8e 7d 03 00 00 49 f7 c2 0f 00 00 00 0f 85 70 03 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 63 03 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 51 03 00 00 49 83 fa 20 0f 85 6f 02 00 00 62 a1 7d 40 ef c0 62 a1 75 40 ef c9 62 a1 6d 40 ef d2 62 a1 65 40 ef db 62 a1 5d 40 ef e4 62 a1 55 40 ef ed 62 a1 4d 40 ef f6 62 a1 45 40 ef ff 48 8b 54 24 60 4c 8b 54 24 50 48 8b 4c 24 10 49 83 e9 02 0f 8c 07 01 00 00 44 8b 01 45 0f b7 d8 41 c1 e8 10 c4 a2 7d 58 04 9a c4 a2 7d 58 0c 82 62 62 7d 48 30 c0 62 62 7d 48 30 c9 49 c1 e3 07 49 c1 e0 07 4d 01 d3 4d 01 d0 62 42 7d 48 20 13 62 42 7d 48 20 18 62 01 2d 40 f5 d0 62 01 25 40 f5 d9 62 81 7d 40 fe c2 62 81 5d 40 fe e3 62 42 7d 48 20 53 01 62 42 7d 48 20 58 01 62 01 2d 40 f5 d0 62 01 25 40 f5 d9 62 81 75 40 fe ca 62 81 55 40 fe eb 62 42 7d 48 20 53 02 62 42 7d 48 20 58 02 62 01 2d 40 f5 d0 62 01 25 40 f5 d9 62 81 6d 40 fe d2 62 81 4d 40 fe f3 62 42 7d 48 20 53 03 62 42 7d 48 20 58 03 62 01 2d 40 f5 d0 62 01 25 40 f5 d9 62 81 65 40 fe da 62 81 45 40 fe fb 49 83 f9 06 7c 2c 44 8b 41 0c 45 0f b7 d8 41 c1 e8 10 49 c1 e3 07 49 c1 e0 07 4d 01 d3 4d 01 d0 41 0f 18 0b 41 0f 18 4b 40 41 0f 18 08 41 0f 18 48 40 48 83 c1 04 49 83 e9 02 0f 8d f9 fe ff ff 49 83 c1 02 74 62 44 0f b7 19 c4 a2 7d 58 04 9a 62 62 7d 48 30 c0 49 c1 e3 07 4d 01 d3 62 42 7d 48 20 13 62 01 2d 40 f5 d0 62 81 7d 40 fe c2 62 42 7d 48 20 53 01 62 01 2d 40 f5 d0 62 81 75 40 fe ca 62 42 7d 48 20 53 02 62 01 2d 40 f5 d0 62 81 6d 40 fe d2 62 42 7d 48 20 53 03 62 01 2d 40 f5 d0 62 81 65 40 fe da 62 a1 7d 40 fe c4 62 a1 75 40 fe cd 62 a1 6d 40 fe d6 62 a1 65 40 fe df 48 8b 44 24 70 4c 8b 44 24 40 62 e3 fd 48 3b c0 00 62 e3 fd 48 3b c1 01 c4 e2 7d 02 c1 c4 e3 fd 00 c0 d8 c4 c1 7d fe 00 c5 fe 7f 00 62 e3 fd 48 3b c8 00 62 e3 fd 48 3b c9 01 c4 e2 7d 02 c1 c4 e3 fd 00 c0 d8 c4 c1 7d fe 40 20 c5 fe 7f 40 20 62 e3 fd 48 3b d0 00 62 e3 fd 48 3b d1 01 c4 e2 7d 02 c1 c4 e3 fd 00 c0 d8 c4 c1 7d fe 40 40 c5 fe 7f 40 40 62 e3 fd 48 3b d8 00 62 e3 fd 48 3b d9 01 c4 e2 7d 02 c1 c4 e3 fd 00 c0 d8 c4 c1 7d fe 40 60 c5 fe 7f 40 60 31 c0 e9 df 00 00 00 48 8b 44 24 70 4c 8b 44 24 40 48 8b 4c 24 10 4c 8b 0c 24 62 a1 7d 40 ef c0 62 a1 75 40 ef c9 4d 85 c9 74 52 48 8b 54 24 60 44 0f b7 19 c4 a2 7d 58 04 9a 62 62 7d 48 30 c0 4c 0f af 5c 24 20 49 c1 e3 02 4c 03 5c 24 50 62 42 7d 48 20 13 62 01 2d 40 f5 d0 62 81 7d 40 fe c2 62 42 7d 48 20 5b 01 62 01 25 40 f5 d8 62 81 75 40 fe cb 48 83 c1 02 49 ff c9 75 b3 62 e3 fd 48 3b c0 00 62 e3 fd 48 3b c1 01 c4 e2 7d 02 c1 c4 e3 fd 00 c0 d8 c4 c1 7d fe 00 c5 fe 7f 00 62 e3 fd 48 3b c8 00 62 e3 fd 48 3b c9 01 c4 e2 7d 02 c1 c4 e3 fd 00 c0 d8 c4 c1 7d fe 40 20 c5 fe 7f 40 20 48 83 44 24 50 40 48 83 c0 40 49 83 c0 40 49 83 ea 10 0f 85 36 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00'
+        if instruction=='avx512bw' then Y.simd_call_x64('seyrek_indis_avx512bw',seyrek_indis_avx512bw,e,128);mark(wide_done);return end
+        local bw_fallback=label()
+        H.x64_cpu_dal(16,bw_fallback)
+        Y.simd_call_x64('seyrek_indis_avx512bw',seyrek_indis_avx512bw,e,128);jump(wide_done);mark(bw_fallback)
       end
       if not arm and instruction=='auto' then
-        local fallback,done=label(),label()
+        local fallback,fallback2,done=label(),label(),label()
         H.x64_cpu_dal(4,fallback)
         instruction='avx2';generate(e);instruction='auto';jump(done);mark(fallback)
-        generate({'call','__t_seyrek_blok_indis_düz',e[3],type='i64'});mark(done)
+        H.x64_cpu_dal(2,fallback2)
+        instruction='avx';generate(e);instruction='auto';jump(done);mark(fallback2)
+        instruction='sse2';generate(e);instruction='auto';mark(done)
         if wide_done then mark(wide_done) end;return
       end
       if not arm and (instruction=='avx2' or instruction=='avx512' or instruction=='avx512bw') then
-        Y.args_push(e)
 
-        local seyrek_indis_avx2='48 83 7c 24 20 20 0f 85 50 02 00 00 48 83 7c 24 30 00 0f 8c 2e 02 00 00 48 f7 44 24 30 03 00 00 00 0f 85 1f 02 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 12 02 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 00 02 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 8b 84 24 b0 00 00 00 4c 8b 84 24 80 00 00 00 48 8b 4c 24 50 48 8b 94 24 a0 00 00 00 4c 8b 94 24 90 00 00 00 c5 fd ef c0 c5 f5 ef c9 c5 ed ef d2 c5 e5 ef db c5 dd ef e4 c5 d5 ef ed c5 cd ef f6 c5 c5 ef ff 4d 85 c9 0f 84 a2 00 00 00 44 0f b7 19 c4 22 79 58 04 9a c4 42 7d 30 c0 49 c1 e3 07 4d 01 d3 c4 42 7d 20 0b c4 41 35 f5 c8 c4 c1 7d fe c1 c4 42 7d 20 4b 10 c4 41 35 f5 c8 c4 c1 75 fe c9 c4 42 7d 20 4b 20 c4 41 35 f5 c8 c4 c1 6d fe d1 c4 42 7d 20 4b 30 c4 41 35 f5 c8 c4 c1 65 fe d9 c4 42 7d 20 4b 40 c4 41 35 f5 c8 c4 c1 5d fe e1 c4 42 7d 20 4b 50 c4 41 35 f5 c8 c4 c1 55 fe e9 c4 42 7d 20 4b 60 c4 41 35 f5 c8 c4 c1 4d fe f1 c4 42 7d 20 4b 70 c4 41 35 f5 c8 c4 c1 45 fe f9 48 83 c1 02 49 ff c9 0f 85 5e ff ff ff c4 e2 7d 02 c0 c4 c3 7d 39 c0 01 c4 c1 79 6c c0 c4 c1 79 fe 00 c5 fa 7f 00 c4 e2 75 02 c9 c4 c3 7d 39 c8 01 c4 c1 71 6c c8 c4 c1 71 fe 48 10 c5 fa 7f 48 10 c4 e2 6d 02 d2 c4 c3 7d 39 d0 01 c4 c1 69 6c d0 c4 c1 69 fe 50 20 c5 fa 7f 50 20 c4 e2 65 02 db c4 c3 7d 39 d8 01 c4 c1 61 6c d8 c4 c1 61 fe 58 30 c5 fa 7f 58 30 c4 e2 5d 02 e4 c4 c3 7d 39 e0 01 c4 c1 59 6c e0 c4 c1 59 fe 60 40 c5 fa 7f 60 40 c4 e2 55 02 ed c4 c3 7d 39 e8 01 c4 c1 51 6c e8 c4 c1 51 fe 68 50 c5 fa 7f 68 50 c4 e2 4d 02 f6 c4 c3 7d 39 f0 01 c4 c1 49 6c f0 c4 c1 49 fe 70 60 c5 fa 7f 70 60 c4 e2 45 02 ff c4 c3 7d 39 f8 01 c4 c1 41 6c f8 c4 c1 41 fe 78 70 c5 fa 7f 78 70 c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00 e9 70 01 00 00 48 8b 44 24 70 4c 8b 44 24 40 4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c 47 01 00 00 48 f7 44 24 30 03 00 00 00 0f 85 38 01 00 00 4d 85 d2 0f 8e 2f 01 00 00 49 f7 c2 0f 00 00 00 0f 85 22 01 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 15 01 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 03 01 00 00 48 8b 4c 24 10 4c 8b 0c 24 c5 fd ef c0 c5 f5 ef c9 c5 ed ef d2 c5 e5 ef db 4d 85 c9 74 63 44 0f b7 19 48 8b 54 24 60 c4 a2 79 58 24 9a c4 e2 7d 30 e4 4c 0f af 5c 24 20 49 c1 e3 02 4c 03 5c 24 50 c4 c2 7d 20 2b c5 d5 f5 ec c5 fd fe c5 c4 c2 7d 20 6b 10 c5 d5 f5 ec c5 f5 fe cd c4 c2 7d 20 6b 20 c5 d5 f5 ec c5 ed fe d5 c4 c2 7d 20 6b 30 c5 d5 f5 ec c5 e5 fe dd 48 83 c1 02 49 ff c9 75 9d c4 e2 7d 02 c0 c4 e3 7d 39 c4 01 c5 f9 6c c4 c4 c1 79 fe 00 c5 fa 7f 00 c4 e2 75 02 c9 c4 e3 7d 39 cc 01 c5 f1 6c cc c4 c1 71 fe 48 10 c5 fa 7f 48 10 c4 e2 6d 02 d2 c4 e3 7d 39 d4 01 c5 e9 6c d4 c4 c1 69 fe 50 20 c5 fa 7f 50 20 c4 e2 65 02 db c4 e3 7d 39 dc 01 c5 e1 6c dc c4 c1 61 fe 58 30 c5 fa 7f 58 30 48 83 44 24 50 40 48 83 c0 40 49 83 c0 40 49 83 ea 10 0f 85 01 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 ec 80'
-        hex(seyrek_indis_avx2);if wide_done then mark(wide_done) end;return
+        local seyrek_indis_avx2='48 83 7c 24 20 20 0f 85 6b 02 00 00 48 83 7c 24 30 00 0f 8c 49 02 00 00 48 f7 44 24 30 03 00 00 00 0f 85 3a 02 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 2d 02 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 1b 02 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 8b 84 24 b0 00 00 00 4c 8b 84 24 80 00 00 00 48 8b 4c 24 50 48 8b 94 24 a0 00 00 00 4c 8b 94 24 90 00 00 00 c5 fd ef c0 c5 f5 ef c9 c5 ed ef d2 c5 e5 ef db c5 dd ef e4 c5 d5 ef ed c5 cd ef f6 c5 c5 ef ff 4d 85 c9 0f 84 bd 00 00 00 44 0f b7 19 c4 22 79 58 04 9a c4 42 7d 30 c0 49 c1 e3 07 4d 01 d3 c4 42 7d 20 0b c4 41 35 f5 c8 c4 c1 7d fe c1 c4 42 7d 20 4b 10 c4 41 35 f5 c8 c4 c1 75 fe c9 c4 42 7d 20 4b 20 c4 41 35 f5 c8 c4 c1 6d fe d1 c4 42 7d 20 4b 30 c4 41 35 f5 c8 c4 c1 65 fe d9 c4 42 7d 20 4b 40 c4 41 35 f5 c8 c4 c1 5d fe e1 c4 42 7d 20 4b 50 c4 41 35 f5 c8 c4 c1 55 fe e9 c4 42 7d 20 4b 60 c4 41 35 f5 c8 c4 c1 4d fe f1 c4 42 7d 20 4b 70 c4 41 35 f5 c8 c4 c1 45 fe f9 49 83 f9 05 7c 15 44 0f b7 59 08 49 c1 e3 07 4d 01 d3 41 0f 18 0b 41 0f 18 4b 40 48 83 c1 02 49 ff c9 0f 85 43 ff ff ff c4 e2 7d 02 c0 c4 c3 7d 39 c0 01 c4 c1 79 6c c0 c4 c1 79 fe 00 c5 fa 7f 00 c4 e2 75 02 c9 c4 c3 7d 39 c8 01 c4 c1 71 6c c8 c4 c1 71 fe 48 10 c5 fa 7f 48 10 c4 e2 6d 02 d2 c4 c3 7d 39 d0 01 c4 c1 69 6c d0 c4 c1 69 fe 50 20 c5 fa 7f 50 20 c4 e2 65 02 db c4 c3 7d 39 d8 01 c4 c1 61 6c d8 c4 c1 61 fe 58 30 c5 fa 7f 58 30 c4 e2 5d 02 e4 c4 c3 7d 39 e0 01 c4 c1 59 6c e0 c4 c1 59 fe 60 40 c5 fa 7f 60 40 c4 e2 55 02 ed c4 c3 7d 39 e8 01 c4 c1 51 6c e8 c4 c1 51 fe 68 50 c5 fa 7f 68 50 c4 e2 4d 02 f6 c4 c3 7d 39 f0 01 c4 c1 49 6c f0 c4 c1 49 fe 70 60 c5 fa 7f 70 60 c4 e2 45 02 ff c4 c3 7d 39 f8 01 c4 c1 41 6c f8 c4 c1 41 fe 78 70 c5 fa 7f 78 70 c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00 e9 70 01 00 00 48 8b 44 24 70 4c 8b 44 24 40 4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c 47 01 00 00 48 f7 44 24 30 03 00 00 00 0f 85 38 01 00 00 4d 85 d2 0f 8e 2f 01 00 00 49 f7 c2 0f 00 00 00 0f 85 22 01 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 15 01 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 03 01 00 00 48 8b 4c 24 10 4c 8b 0c 24 c5 fd ef c0 c5 f5 ef c9 c5 ed ef d2 c5 e5 ef db 4d 85 c9 74 63 44 0f b7 19 48 8b 54 24 60 c4 a2 79 58 24 9a c4 e2 7d 30 e4 4c 0f af 5c 24 20 49 c1 e3 02 4c 03 5c 24 50 c4 c2 7d 20 2b c5 d5 f5 ec c5 fd fe c5 c4 c2 7d 20 6b 10 c5 d5 f5 ec c5 f5 fe cd c4 c2 7d 20 6b 20 c5 d5 f5 ec c5 ed fe d5 c4 c2 7d 20 6b 30 c5 d5 f5 ec c5 e5 fe dd 48 83 c1 02 49 ff c9 75 9d c4 e2 7d 02 c0 c4 e3 7d 39 c4 01 c5 f9 6c c4 c4 c1 79 fe 00 c5 fa 7f 00 c4 e2 75 02 c9 c4 e3 7d 39 cc 01 c5 f1 6c cc c4 c1 71 fe 48 10 c5 fa 7f 48 10 c4 e2 6d 02 d2 c4 e3 7d 39 d4 01 c5 e9 6c d4 c4 c1 69 fe 50 20 c5 fa 7f 50 20 c4 e2 65 02 db c4 e3 7d 39 dc 01 c5 e1 6c dc c4 c1 61 fe 58 30 c5 fa 7f 58 30 48 83 44 24 50 40 48 83 c0 40 49 83 c0 40 49 83 ea 10 0f 85 01 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 ec 80'
+        if not windows then seyrek_indis_avx2='48 83 7c 24 20 20 0f 85 29 02 00 00 48 83 7c 24 30 00 0f 8c 07 02 00 00 48 f7 44 24 30 03 00 00 00 0f 85 f8 01 00 00 4c 8b 0c 24 4d 85 c9 0f 8c eb 01 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f d9 01 00 00 48 8b 44 24 70 4c 8b 44 24 40 48 8b 4c 24 10 48 8b 54 24 60 4c 8b 54 24 50 c5 fd ef c0 c5 f5 ef c9 c5 ed ef d2 c5 e5 ef db c5 dd ef e4 c5 d5 ef ed c5 cd ef f6 c5 c5 ef ff 4d 85 c9 0f 84 bd 00 00 00 44 0f b7 19 c4 22 79 58 04 9a c4 42 7d 30 c0 49 c1 e3 07 4d 01 d3 c4 42 7d 20 0b c4 41 35 f5 c8 c4 c1 7d fe c1 c4 42 7d 20 4b 10 c4 41 35 f5 c8 c4 c1 75 fe c9 c4 42 7d 20 4b 20 c4 41 35 f5 c8 c4 c1 6d fe d1 c4 42 7d 20 4b 30 c4 41 35 f5 c8 c4 c1 65 fe d9 c4 42 7d 20 4b 40 c4 41 35 f5 c8 c4 c1 5d fe e1 c4 42 7d 20 4b 50 c4 41 35 f5 c8 c4 c1 55 fe e9 c4 42 7d 20 4b 60 c4 41 35 f5 c8 c4 c1 4d fe f1 c4 42 7d 20 4b 70 c4 41 35 f5 c8 c4 c1 45 fe f9 49 83 f9 05 7c 15 44 0f b7 59 08 49 c1 e3 07 4d 01 d3 41 0f 18 0b 41 0f 18 4b 40 48 83 c1 02 49 ff c9 0f 85 43 ff ff ff c4 e2 7d 02 c0 c4 c3 7d 39 c0 01 c4 c1 79 6c c0 c4 c1 79 fe 00 c5 fa 7f 00 c4 e2 75 02 c9 c4 c3 7d 39 c8 01 c4 c1 71 6c c8 c4 c1 71 fe 48 10 c5 fa 7f 48 10 c4 e2 6d 02 d2 c4 c3 7d 39 d0 01 c4 c1 69 6c d0 c4 c1 69 fe 50 20 c5 fa 7f 50 20 c4 e2 65 02 db c4 c3 7d 39 d8 01 c4 c1 61 6c d8 c4 c1 61 fe 58 30 c5 fa 7f 58 30 c4 e2 5d 02 e4 c4 c3 7d 39 e0 01 c4 c1 59 6c e0 c4 c1 59 fe 60 40 c5 fa 7f 60 40 c4 e2 55 02 ed c4 c3 7d 39 e8 01 c4 c1 51 6c e8 c4 c1 51 fe 68 50 c5 fa 7f 68 50 c4 e2 4d 02 f6 c4 c3 7d 39 f0 01 c4 c1 49 6c f0 c4 c1 49 fe 70 60 c5 fa 7f 70 60 c4 e2 45 02 ff c4 c3 7d 39 f8 01 c4 c1 41 6c f8 c4 c1 41 fe 78 70 c5 fa 7f 78 70 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00 e9 70 01 00 00 48 8b 44 24 70 4c 8b 44 24 40 4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c 47 01 00 00 48 f7 44 24 30 03 00 00 00 0f 85 38 01 00 00 4d 85 d2 0f 8e 2f 01 00 00 49 f7 c2 0f 00 00 00 0f 85 22 01 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 15 01 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 03 01 00 00 48 8b 4c 24 10 4c 8b 0c 24 c5 fd ef c0 c5 f5 ef c9 c5 ed ef d2 c5 e5 ef db 4d 85 c9 74 63 44 0f b7 19 48 8b 54 24 60 c4 a2 79 58 24 9a c4 e2 7d 30 e4 4c 0f af 5c 24 20 49 c1 e3 02 4c 03 5c 24 50 c4 c2 7d 20 2b c5 d5 f5 ec c5 fd fe c5 c4 c2 7d 20 6b 10 c5 d5 f5 ec c5 f5 fe cd c4 c2 7d 20 6b 20 c5 d5 f5 ec c5 ed fe d5 c4 c2 7d 20 6b 30 c5 d5 f5 ec c5 e5 fe dd 48 83 c1 02 49 ff c9 75 9d c4 e2 7d 02 c0 c4 e3 7d 39 c4 01 c5 f9 6c c4 c4 c1 79 fe 00 c5 fa 7f 00 c4 e2 75 02 c9 c4 e3 7d 39 cc 01 c5 f1 6c cc c4 c1 71 fe 48 10 c5 fa 7f 48 10 c4 e2 6d 02 d2 c4 e3 7d 39 d4 01 c5 e9 6c d4 c4 c1 69 fe 50 20 c5 fa 7f 50 20 c4 e2 65 02 db c4 e3 7d 39 dc 01 c5 e1 6c dc c4 c1 61 fe 58 30 c5 fa 7f 58 30 48 83 44 24 50 40 48 83 c0 40 49 83 c0 40 49 83 ea 10 0f 85 01 ff ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 83 ec 80' end
+        Y.simd_call_x64('seyrek_indis_avx2',seyrek_indis_avx2,e,128);if wide_done then mark(wide_done) end;return
+      end
+      if not arm and instruction=='avx' then
+        local seyrek_indis_avx='4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c 69 03 00 00 48 f7 44 24 30 03 00 00 00 0f 85 5a 03 00 00 4d 85 d2 0f 8e 51 03 00 00 49 f7 c2 0f 00 00 00 0f 85 44 03 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 37 03 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 25 03 00 00 48 83 ec 40 c5 fa 7f 34 24 c5 fa 7f 7c 24 10 c5 7a 7f 44 24 20 c5 7a 7f 4c 24 30 48 8b 84 24 b0 00 00 00 4c 8b 84 24 80 00 00 00 48 8b 94 24 a0 00 00 00 49 83 fa 20 0f 85 6f 01 00 00 4c 8b 94 24 90 00 00 00 c5 f9 ef c0 c5 f1 ef c9 c5 e9 ef d2 c5 e1 ef db c5 d9 ef e4 c5 d1 ef ed c5 c9 ef f6 c5 c1 ef ff 48 8b 4c 24 50 4c 8b 4c 24 40 4d 85 c9 0f 84 b5 00 00 00 44 0f b7 19 c4 21 79 6e 04 9a c4 42 79 30 c0 c4 41 39 6c c0 49 c1 e3 07 4d 01 d3 c4 42 79 20 0b c4 41 31 f5 c8 c5 b1 fe c0 c4 42 79 20 4b 08 c4 41 31 f5 c8 c5 b1 fe c9 c4 42 79 20 4b 10 c4 41 31 f5 c8 c5 b1 fe d2 c4 42 79 20 4b 18 c4 41 31 f5 c8 c5 b1 fe db c4 42 79 20 4b 20 c4 41 31 f5 c8 c5 b1 fe e4 c4 42 79 20 4b 28 c4 41 31 f5 c8 c5 b1 fe ed c4 42 79 20 4b 30 c4 41 31 f5 c8 c5 b1 fe f6 c4 42 79 20 4b 38 c4 41 31 f5 c8 c5 b1 fe ff 49 83 f9 05 7c 10 44 0f b7 59 08 49 c1 e3 07 4d 01 d3 41 0f 18 0b 48 83 c1 02 49 ff c9 0f 85 4b ff ff ff c5 78 c6 c1 88 c5 f8 c6 c1 dd c5 b9 fe c0 c4 c1 79 fe 00 c5 fa 7f 00 c5 68 c6 c3 88 c5 e8 c6 d3 dd c5 b9 fe d2 c4 c1 69 fe 50 10 c5 fa 7f 50 10 c5 58 c6 c5 88 c5 d8 c6 e5 dd c5 b9 fe e4 c4 c1 59 fe 60 20 c5 fa 7f 60 20 c5 48 c6 c7 88 c5 c8 c6 f7 dd c5 b9 fe f6 c4 c1 49 fe 70 30 c5 fa 7f 70 30 48 83 c0 40 49 83 c0 40 49 83 c2 40 48 83 6c 24 60 10 0f 85 9e fe ff ff e9 5a 01 00 00 c5 f9 ef c0 c5 f1 ef c9 c5 e9 ef d2 c5 e1 ef db c5 d9 ef e4 c5 d1 ef ed c5 c9 ef f6 c5 c1 ef ff 48 8b 4c 24 50 4c 8b 4c 24 40 4d 85 c9 0f 84 aa 00 00 00 44 0f b7 19 c4 21 79 6e 04 9a c4 42 79 30 c0 c4 41 39 6c c0 4c 0f af 5c 24 60 49 c1 e3 02 4c 03 9c 24 90 00 00 00 c4 42 79 20 0b c4 41 31 f5 c8 c5 b1 fe c0 c4 42 79 20 4b 08 c4 41 31 f5 c8 c5 b1 fe c9 c4 42 79 20 4b 10 c4 41 31 f5 c8 c5 b1 fe d2 c4 42 79 20 4b 18 c4 41 31 f5 c8 c5 b1 fe db c4 42 79 20 4b 20 c4 41 31 f5 c8 c5 b1 fe e4 c4 42 79 20 4b 28 c4 41 31 f5 c8 c5 b1 fe ed c4 42 79 20 4b 30 c4 41 31 f5 c8 c5 b1 fe f6 c4 42 79 20 4b 38 c4 41 31 f5 c8 c5 b1 fe ff 48 83 c1 02 49 ff c9 0f 85 56 ff ff ff c5 78 c6 c1 88 c5 f8 c6 c1 dd c5 b9 fe c0 c4 c1 79 fe 00 c5 fa 7f 00 c5 68 c6 c3 88 c5 e8 c6 d3 dd c5 b9 fe d2 c4 c1 69 fe 50 10 c5 fa 7f 50 10 c5 58 c6 c5 88 c5 d8 c6 e5 dd c5 b9 fe e4 c4 c1 59 fe 60 20 c5 fa 7f 60 20 c5 48 c6 c7 88 c5 c8 c6 f7 dd c5 b9 fe f6 c4 c1 49 fe 70 30 c5 fa 7f 70 30 48 83 84 24 90 00 00 00 40 48 83 c0 40 49 83 c0 40 49 83 ea 10 0f 85 a6 fe ff ff c5 fa 6f 34 24 c5 fa 6f 7c 24 10 c5 7a 6f 44 24 20 c5 7a 6f 4c 24 30 48 83 c4 40 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00'
+        if not windows then seyrek_indis_avx='4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c 1f 03 00 00 48 f7 44 24 30 03 00 00 00 0f 85 10 03 00 00 4d 85 d2 0f 8e 07 03 00 00 49 f7 c2 0f 00 00 00 0f 85 fa 02 00 00 4c 8b 0c 24 4d 85 c9 0f 8c ed 02 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f db 02 00 00 48 8b 44 24 70 4c 8b 44 24 40 48 8b 54 24 60 49 83 fa 20 0f 85 6b 01 00 00 4c 8b 54 24 50 c5 f9 ef c0 c5 f1 ef c9 c5 e9 ef d2 c5 e1 ef db c5 d9 ef e4 c5 d1 ef ed c5 c9 ef f6 c5 c1 ef ff 48 8b 4c 24 10 4c 8b 0c 24 4d 85 c9 0f 84 b5 00 00 00 44 0f b7 19 c4 21 79 6e 04 9a c4 42 79 30 c0 c4 41 39 6c c0 49 c1 e3 07 4d 01 d3 c4 42 79 20 0b c4 41 31 f5 c8 c5 b1 fe c0 c4 42 79 20 4b 08 c4 41 31 f5 c8 c5 b1 fe c9 c4 42 79 20 4b 10 c4 41 31 f5 c8 c5 b1 fe d2 c4 42 79 20 4b 18 c4 41 31 f5 c8 c5 b1 fe db c4 42 79 20 4b 20 c4 41 31 f5 c8 c5 b1 fe e4 c4 42 79 20 4b 28 c4 41 31 f5 c8 c5 b1 fe ed c4 42 79 20 4b 30 c4 41 31 f5 c8 c5 b1 fe f6 c4 42 79 20 4b 38 c4 41 31 f5 c8 c5 b1 fe ff 49 83 f9 05 7c 10 44 0f b7 59 08 49 c1 e3 07 4d 01 d3 41 0f 18 0b 48 83 c1 02 49 ff c9 0f 85 4b ff ff ff c5 78 c6 c1 88 c5 f8 c6 c1 dd c5 b9 fe c0 c4 c1 79 fe 00 c5 fa 7f 00 c5 68 c6 c3 88 c5 e8 c6 d3 dd c5 b9 fe d2 c4 c1 69 fe 50 10 c5 fa 7f 50 10 c5 58 c6 c5 88 c5 d8 c6 e5 dd c5 b9 fe e4 c4 c1 59 fe 60 20 c5 fa 7f 60 20 c5 48 c6 c7 88 c5 c8 c6 f7 dd c5 b9 fe f6 c4 c1 49 fe 70 30 c5 fa 7f 70 30 48 83 c0 40 49 83 c0 40 49 83 c2 40 48 83 6c 24 20 10 0f 85 9f fe ff ff e9 53 01 00 00 c5 f9 ef c0 c5 f1 ef c9 c5 e9 ef d2 c5 e1 ef db c5 d9 ef e4 c5 d1 ef ed c5 c9 ef f6 c5 c1 ef ff 48 8b 4c 24 10 4c 8b 0c 24 4d 85 c9 0f 84 a7 00 00 00 44 0f b7 19 c4 21 79 6e 04 9a c4 42 79 30 c0 c4 41 39 6c c0 4c 0f af 5c 24 20 49 c1 e3 02 4c 03 5c 24 50 c4 42 79 20 0b c4 41 31 f5 c8 c5 b1 fe c0 c4 42 79 20 4b 08 c4 41 31 f5 c8 c5 b1 fe c9 c4 42 79 20 4b 10 c4 41 31 f5 c8 c5 b1 fe d2 c4 42 79 20 4b 18 c4 41 31 f5 c8 c5 b1 fe db c4 42 79 20 4b 20 c4 41 31 f5 c8 c5 b1 fe e4 c4 42 79 20 4b 28 c4 41 31 f5 c8 c5 b1 fe ed c4 42 79 20 4b 30 c4 41 31 f5 c8 c5 b1 fe f6 c4 42 79 20 4b 38 c4 41 31 f5 c8 c5 b1 fe ff 48 83 c1 02 49 ff c9 0f 85 59 ff ff ff c5 78 c6 c1 88 c5 f8 c6 c1 dd c5 b9 fe c0 c4 c1 79 fe 00 c5 fa 7f 00 c5 68 c6 c3 88 c5 e8 c6 d3 dd c5 b9 fe d2 c4 c1 69 fe 50 10 c5 fa 7f 50 10 c5 58 c6 c5 88 c5 d8 c6 e5 dd c5 b9 fe e4 c4 c1 59 fe 60 20 c5 fa 7f 60 20 c5 48 c6 c7 88 c5 c8 c6 f7 dd c5 b9 fe f6 c4 c1 49 fe 70 30 c5 fa 7f 70 30 48 83 44 24 50 40 48 83 c0 40 49 83 c0 40 49 83 ea 10 0f 85 ad fe ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff c5 f8 77 48 81 c4 80 00 00 00' end
+        Y.simd_call_x64('seyrek_indis_avx',seyrek_indis_avx,e,128);return
+      end
+      if not arm and instruction=='sse2' then
+        local seyrek_indis_sse2='4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c 87 04 00 00 48 f7 44 24 30 03 00 00 00 0f 85 78 04 00 00 4d 85 d2 0f 8e 6f 04 00 00 49 f7 c2 0f 00 00 00 0f 85 62 04 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 55 04 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f 43 04 00 00 48 83 ec 40 f3 0f 7f 34 24 f3 0f 7f 7c 24 10 f3 44 0f 7f 44 24 20 f3 44 0f 7f 4c 24 30 48 8b 84 24 b0 00 00 00 4c 8b 84 24 80 00 00 00 48 8b 94 24 a0 00 00 00 49 83 fa 20 0f 85 fc 01 00 00 4c 8b 94 24 90 00 00 00 66 0f ef c0 66 0f ef c9 66 0f ef d2 66 0f ef db 66 0f ef e4 66 0f ef ed 66 0f ef f6 66 0f ef ff 48 8b 4c 24 50 4c 8b 4c 24 40 4d 85 c9 0f 84 1a 01 00 00 44 0f b7 19 66 46 0f 6e 04 9a 66 45 0f ef c9 66 45 0f 60 c1 66 45 0f 6c c0 49 c1 e3 07 4d 01 d3 f3 45 0f 7e 0b 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe c1 f3 45 0f 7e 4b 08 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe c9 f3 45 0f 7e 4b 10 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe d1 f3 45 0f 7e 4b 18 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe d9 f3 45 0f 7e 4b 20 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe e1 f3 45 0f 7e 4b 28 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe e9 f3 45 0f 7e 4b 30 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe f1 f3 45 0f 7e 4b 38 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe f9 49 83 f9 05 7c 10 44 0f b7 59 08 49 c1 e3 07 4d 01 d3 41 0f 18 0b 48 83 c1 02 49 ff c9 0f 85 e6 fe ff ff 66 44 0f 6f c0 44 0f c6 c1 88 0f c6 c1 dd 66 41 0f fe c0 f3 45 0f 6f 08 66 41 0f fe c1 f3 0f 7f 00 66 44 0f 6f c2 44 0f c6 c3 88 0f c6 d3 dd 66 41 0f fe d0 f3 45 0f 6f 48 10 66 41 0f fe d1 f3 0f 7f 50 10 66 44 0f 6f c4 44 0f c6 c5 88 0f c6 e5 dd 66 41 0f fe e0 f3 45 0f 6f 48 20 66 41 0f fe e1 f3 0f 7f 60 20 66 44 0f 6f c6 44 0f c6 c7 88 0f c6 f7 dd 66 41 0f fe f0 f3 45 0f 6f 48 30 66 41 0f fe f1 f3 0f 7f 70 30 48 83 c0 40 49 83 c0 40 49 83 c2 40 48 83 6c 24 60 10 0f 85 11 fe ff ff e9 e7 01 00 00 66 0f ef c0 66 0f ef c9 66 0f ef d2 66 0f ef db 66 0f ef e4 66 0f ef ed 66 0f ef f6 66 0f ef ff 48 8b 4c 24 50 4c 8b 4c 24 40 4d 85 c9 0f 84 0f 01 00 00 44 0f b7 19 66 46 0f 6e 04 9a 66 45 0f ef c9 66 45 0f 60 c1 66 45 0f 6c c0 4c 0f af 5c 24 60 49 c1 e3 02 4c 03 9c 24 90 00 00 00 f3 45 0f 7e 0b 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe c1 f3 45 0f 7e 4b 08 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe c9 f3 45 0f 7e 4b 10 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe d1 f3 45 0f 7e 4b 18 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe d9 f3 45 0f 7e 4b 20 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe e1 f3 45 0f 7e 4b 28 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe e9 f3 45 0f 7e 4b 30 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe f1 f3 45 0f 7e 4b 38 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe f9 48 83 c1 02 49 ff c9 0f 85 f1 fe ff ff 66 44 0f 6f c0 44 0f c6 c1 88 0f c6 c1 dd 66 41 0f fe c0 f3 45 0f 6f 08 66 41 0f fe c1 f3 0f 7f 00 66 44 0f 6f c2 44 0f c6 c3 88 0f c6 d3 dd 66 41 0f fe d0 f3 45 0f 6f 48 10 66 41 0f fe d1 f3 0f 7f 50 10 66 44 0f 6f c4 44 0f c6 c5 88 0f c6 e5 dd 66 41 0f fe e0 f3 45 0f 6f 48 20 66 41 0f fe e1 f3 0f 7f 60 20 66 44 0f 6f c6 44 0f c6 c7 88 0f c6 f7 dd 66 41 0f fe f0 f3 45 0f 6f 48 30 66 41 0f fe f1 f3 0f 7f 70 30 48 83 84 24 90 00 00 00 40 48 83 c0 40 49 83 c0 40 49 83 ea 10 0f 85 19 fe ff ff f3 0f 6f 34 24 f3 0f 6f 7c 24 10 f3 44 0f 6f 44 24 20 f3 44 0f 6f 4c 24 30 48 83 c4 40 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 81 c4 80 00 00 00'
+        if not windows then seyrek_indis_sse2='4c 8b 54 24 20 48 83 7c 24 30 00 0f 8c 39 04 00 00 48 f7 44 24 30 03 00 00 00 0f 85 2a 04 00 00 4d 85 d2 0f 8e 21 04 00 00 49 f7 c2 0f 00 00 00 0f 85 14 04 00 00 4c 8b 0c 24 4d 85 c9 0f 8c 07 04 00 00 4c 8b 5c 24 30 49 c1 eb 02 4d 39 d9 0f 8f f5 03 00 00 48 8b 44 24 70 4c 8b 44 24 40 48 8b 54 24 60 49 83 fa 20 0f 85 f8 01 00 00 4c 8b 54 24 50 66 0f ef c0 66 0f ef c9 66 0f ef d2 66 0f ef db 66 0f ef e4 66 0f ef ed 66 0f ef f6 66 0f ef ff 48 8b 4c 24 10 4c 8b 0c 24 4d 85 c9 0f 84 1a 01 00 00 44 0f b7 19 66 46 0f 6e 04 9a 66 45 0f ef c9 66 45 0f 60 c1 66 45 0f 6c c0 49 c1 e3 07 4d 01 d3 f3 45 0f 7e 0b 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe c1 f3 45 0f 7e 4b 08 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe c9 f3 45 0f 7e 4b 10 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe d1 f3 45 0f 7e 4b 18 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe d9 f3 45 0f 7e 4b 20 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe e1 f3 45 0f 7e 4b 28 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe e9 f3 45 0f 7e 4b 30 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe f1 f3 45 0f 7e 4b 38 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe f9 49 83 f9 05 7c 10 44 0f b7 59 08 49 c1 e3 07 4d 01 d3 41 0f 18 0b 48 83 c1 02 49 ff c9 0f 85 e6 fe ff ff 66 44 0f 6f c0 44 0f c6 c1 88 0f c6 c1 dd 66 41 0f fe c0 f3 45 0f 6f 08 66 41 0f fe c1 f3 0f 7f 00 66 44 0f 6f c2 44 0f c6 c3 88 0f c6 d3 dd 66 41 0f fe d0 f3 45 0f 6f 48 10 66 41 0f fe d1 f3 0f 7f 50 10 66 44 0f 6f c4 44 0f c6 c5 88 0f c6 e5 dd 66 41 0f fe e0 f3 45 0f 6f 48 20 66 41 0f fe e1 f3 0f 7f 60 20 66 44 0f 6f c6 44 0f c6 c7 88 0f c6 f7 dd 66 41 0f fe f0 f3 45 0f 6f 48 30 66 41 0f fe f1 f3 0f 7f 70 30 48 83 c0 40 49 83 c0 40 49 83 c2 40 48 83 6c 24 20 10 0f 85 12 fe ff ff e9 e0 01 00 00 66 0f ef c0 66 0f ef c9 66 0f ef d2 66 0f ef db 66 0f ef e4 66 0f ef ed 66 0f ef f6 66 0f ef ff 48 8b 4c 24 10 4c 8b 0c 24 4d 85 c9 0f 84 0c 01 00 00 44 0f b7 19 66 46 0f 6e 04 9a 66 45 0f ef c9 66 45 0f 60 c1 66 45 0f 6c c0 4c 0f af 5c 24 20 49 c1 e3 02 4c 03 5c 24 50 f3 45 0f 7e 0b 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe c1 f3 45 0f 7e 4b 08 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe c9 f3 45 0f 7e 4b 10 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe d1 f3 45 0f 7e 4b 18 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe d9 f3 45 0f 7e 4b 20 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe e1 f3 45 0f 7e 4b 28 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe e9 f3 45 0f 7e 4b 30 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe f1 f3 45 0f 7e 4b 38 66 45 0f 60 c9 66 41 0f 71 e1 08 66 45 0f f5 c8 66 41 0f fe f9 48 83 c1 02 49 ff c9 0f 85 f4 fe ff ff 66 44 0f 6f c0 44 0f c6 c1 88 0f c6 c1 dd 66 41 0f fe c0 f3 45 0f 6f 08 66 41 0f fe c1 f3 0f 7f 00 66 44 0f 6f c2 44 0f c6 c3 88 0f c6 d3 dd 66 41 0f fe d0 f3 45 0f 6f 48 10 66 41 0f fe d1 f3 0f 7f 50 10 66 44 0f 6f c4 44 0f c6 c5 88 0f c6 e5 dd 66 41 0f fe e0 f3 45 0f 6f 48 20 66 41 0f fe e1 f3 0f 7f 60 20 66 44 0f 6f c6 44 0f c6 c7 88 0f c6 f7 dd 66 41 0f fe f0 f3 45 0f 6f 48 30 66 41 0f fe f1 f3 0f 7f 70 30 48 83 44 24 50 40 48 83 c0 40 49 83 c0 40 49 83 ea 10 0f 85 20 fe ff ff 31 c0 eb 07 48 c7 c0 ff ff ff ff 48 81 c4 80 00 00 00' end
+        Y.simd_call_x64('seyrek_indis_sse2',seyrek_indis_sse2,e,128);return
       end
       if arm and instruction=='neon' then
         local fallback,done=label(),label()
@@ -8759,10 +10822,12 @@ end
         if Y.l1_32 then
           local genel_yol=label()
           u32(0xf10080bf); condition_branch(genel_yol,1,0)
-          hex('9f 00 00 f1 8b 0a 00 54 9f 04 40 f2 41 0a 00 54 ff 00 00 f1 0b 0a 00 54 8c fc 42 d3 ff 00 0c eb ac 09 00 54 70 28 df 4c 74 28 40 4c 18 04 00 4f 19 04 00 4f 1a 04 00 4f 1b 04 00 4f 1c 04 00 4f 1d 04 00 4f 1e 04 00 4f 1f 04 00 4f e8 08 00 f1 6b 04 00 54 cc 24 40 78 cd 24 40 78 29 08 0c 8b 2a 08 0d 8b 20 c9 40 4d 41 c9 40 4d 4e 1c 0c 8b 4f 1c 0d 8b c2 0d 40 ad e4 15 40 ad 10 9c 82 4e 38 9c 84 4e 11 9c 83 4e 39 9c 85 4e c2 0d 41 ad e4 15 41 ad 12 9c 82 4e 3a 9c 84 4e 13 9c 83 4e 3b 9c 85 4e c2 0d 42 ad e4 15 42 ad 14 9c 82 4e 3c 9c 84 4e 15 9c 83 4e 3d 9c 85 4e c2 0d 43 ad e4 15 43 ad 16 9c 82 4e 3e 9c 84 4e 17 9c 83 4e 3f 9c 85 4e 08 09 00 f1 ea fb ff 54 1f 05 00 b1 21 02 00 54 cc 00 40 79 29 08 0c 8b 20 c9 40 4d 4e 1c 0c 8b c2 0d 40 ad c4 15 41 ad 10 9c 82 4e 11 9c 83 4e 12 9c 84 4e 13 9c 85 4e c2 0d 42 ad c4 15 43 ad 14 9c 82 4e 15 9c 83 4e 16 9c 84 4e 17 9c 85 4e 10 86 b8 4e 31 86 b9 4e 52 86 ba 4e 73 86 bb 4e 94 86 bc 4e b5 86 bd 4e d6 86 be 4e f7 86 bf 4e 10 28 9f 4c 14 28 00 4c 00 00 80 d2 02 00 00 14 00 00 80 92')
+          local sparse_indis_l1_32_i8mm='9f 00 00 f1 4b 10 00 54 9f 04 40 f2 01 10 00 54 ff 00 00 f1 cb 0f 00 54 8c fc 42 d3 ff 00 0c eb 6c 0f 00 54 70 28 df 4c 74 28 40 4c 18 04 00 4f 19 04 00 4f 1a 04 00 4f 1b 04 00 4f 1c 04 00 4f 1d 04 00 4f 1e 04 00 4f 1f 04 00 4f e7 10 00 f1 0b 0a 00 54 c9 84 40 f8 2a 3d 40 92 2b 7d 50 d3 2c bd 60 d3 2d fd 70 d3 20 78 6a bc 21 78 6b bc 26 78 6c bc 27 78 6d bc 4a 1c 0a 8b 4b 1c 0b 8b 4c 1c 0c 8b 4d 1c 0d 8b 42 0d 40 ad 64 15 40 ad 50 f0 00 4f 98 f0 01 4f 71 f0 00 4f b9 f0 01 4f 42 0d 41 ad 64 15 41 ad 52 f0 00 4f 9a f0 01 4f 73 f0 00 4f bb f0 01 4f 42 0d 42 ad 64 15 42 ad 54 f0 00 4f 9c f0 01 4f 75 f0 00 4f bd f0 01 4f 42 0d 43 ad 64 15 43 ad 56 f0 00 4f 9e f0 01 4f 77 f0 00 4f bf f0 01 4f ff 10 00 f1 4b 01 00 54 c9 84 40 f8 23 3d 40 92 24 7d 50 d3 25 bd 60 d3 28 fd 70 d3 20 78 63 bc 21 78 64 bc 4a 1c 03 8b 4b 1c 04 8b 82 0d 40 ad a4 15 40 ad 50 f0 06 4f 98 f0 07 4f 71 f0 06 4f b9 f0 07 4f 82 0d 41 ad a4 15 41 ad 52 f0 06 4f 9a f0 07 4f 73 f0 06 4f bb f0 07 4f 82 0d 42 ad a4 15 42 ad 54 f0 06 4f 9c f0 07 4f 75 f0 06 4f bd f0 07 4f 82 0d 43 ad a4 15 43 ad 56 f0 06 4f 9e f0 07 4f 77 f0 06 4f bf f0 07 4f e7 10 00 f1 cb 00 00 54 26 78 65 bc 27 78 68 bc 4c 1c 05 8b 4d 1c 08 8b bf ff ff 17 e7 10 00 b1 40 02 00 54 ca 24 40 78 20 78 6a bc 4a 1c 0a 8b 42 0d 40 ad 44 15 41 ad 50 f0 00 4f 71 f0 00 4f 92 f0 00 4f b3 f0 00 4f 42 0d 42 ad 44 15 43 ad 54 f0 00 4f 75 f0 00 4f 96 f0 00 4f b7 f0 00 4f e7 04 00 f1 01 fe ff 54 10 86 b8 4e 31 86 b9 4e 52 86 ba 4e 73 86 bb 4e 94 86 bc 4e b5 86 bd 4e d6 86 be 4e f7 86 bf 4e 10 28 9f 4c 14 28 00 4c 00 00 80 d2 02 00 00 14 00 00 80 92'
+          if linux then sparse_indis_l1_32_i8mm='9f 00 00 f1 8b 16 00 54 9f 04 40 f2 41 16 00 54 ff 00 00 f1 0b 16 00 54 8c fc 42 d3 ff 00 0c eb ac 15 00 54 70 28 df 4c 74 28 40 4c 18 04 00 4f 19 04 00 4f 1a 04 00 4f 1b 04 00 4f 1c 04 00 4f 1d 04 00 4f 1e 04 00 4f 1f 04 00 4f e7 10 00 f1 4b 10 00 54 c9 84 40 f8 2a 3d 40 92 2b 7d 50 d3 2c bd 60 d3 2d fd 70 d3 20 78 6a bc 21 78 6b bc 26 78 6c bc 27 78 6d bc 4a 1c 0a 8b 4b 1c 0b 8b 4c 1c 0c 8b 4d 1c 0d 8b ff 40 00 f1 cb 03 00 54 40 01 80 f9 40 21 80 f9 60 01 80 f9 60 21 80 f9 80 01 80 f9 80 21 80 f9 a0 01 80 f9 a0 21 80 f9 e3 03 06 aa 64 00 80 d2 69 84 40 f8 2e 3d 40 92 2f 7d 50 d3 4e 1c 0e 8b 4f 1c 0f 8b c0 01 80 f9 c0 21 80 f9 e0 01 80 f9 e0 21 80 f9 2e bd 60 d3 2f fd 70 d3 4e 1c 0e 8b 4f 1c 0f 8b c0 01 80 f9 c0 21 80 f9 e0 01 80 f9 e0 21 80 f9 84 04 00 f1 c1 fd ff 54 ff 40 00 f1 4b 02 00 54 c3 0c 40 f9 6e 3c 40 92 6f 7c 50 d3 4e 1c 0e 8b 4f 1c 0f 8b c0 01 80 f9 c0 21 80 f9 e0 01 80 f9 e0 21 80 f9 6e bc 60 d3 6f fc 70 d3 4e 1c 0e 8b 4f 1c 0f 8b c0 01 80 f9 c0 21 80 f9 e0 01 80 f9 e0 21 80 f9 42 0d 40 ad 64 15 40 ad 50 f0 00 4f 98 f0 01 4f 71 f0 00 4f b9 f0 01 4f 42 0d 41 ad 64 15 41 ad 52 f0 00 4f 9a f0 01 4f 73 f0 00 4f bb f0 01 4f 42 0d 42 ad 64 15 42 ad 54 f0 00 4f 9c f0 01 4f 75 f0 00 4f bd f0 01 4f 42 0d 43 ad 64 15 43 ad 56 f0 00 4f 9e f0 01 4f 77 f0 00 4f bf f0 01 4f ff 10 00 f1 4b 01 00 54 c9 84 40 f8 23 3d 40 92 24 7d 50 d3 25 bd 60 d3 28 fd 70 d3 20 78 63 bc 21 78 64 bc 4a 1c 03 8b 4b 1c 04 8b 82 0d 40 ad a4 15 40 ad 50 f0 06 4f 98 f0 07 4f 71 f0 06 4f b9 f0 07 4f 82 0d 41 ad a4 15 41 ad 52 f0 06 4f 9a f0 07 4f 73 f0 06 4f bb f0 07 4f 82 0d 42 ad a4 15 42 ad 54 f0 06 4f 9c f0 07 4f 75 f0 06 4f bd f0 07 4f 82 0d 43 ad a4 15 43 ad 56 f0 06 4f 9e f0 07 4f 77 f0 06 4f bf f0 07 4f e7 10 00 f1 cb 00 00 54 26 78 65 bc 27 78 68 bc 4c 1c 05 8b 4d 1c 08 8b ac ff ff 17 e7 10 00 b1 40 02 00 54 ca 24 40 78 20 78 6a bc 4a 1c 0a 8b 42 0d 40 ad 44 15 41 ad 50 f0 00 4f 71 f0 00 4f 92 f0 00 4f b3 f0 00 4f 42 0d 42 ad 44 15 43 ad 54 f0 00 4f 75 f0 00 4f 96 f0 00 4f b7 f0 00 4f e7 04 00 f1 01 fe ff 54 10 86 b8 4e 31 86 b9 4e 52 86 ba 4e 73 86 bb 4e 94 86 bc 4e b5 86 bd 4e d6 86 be 4e f7 86 bf 4e 10 28 9f 4c 14 28 00 4c 00 00 80 d2 02 00 00 14 00 00 80 92' end
+          Y.simd_call_arm('sparse_indis_l1_32_i8mm',sparse_indis_l1_32_i8mm)
           jump(done); mark(genel_yol)
         end
-        hex(sparse_indis_i8mm);jump(done);mark(fallback)
+        Y.simd_call_arm('sparse_indis_i8mm',sparse_indis_i8mm);jump(done);mark(fallback)
         local scalar_fallback=label()
         if e.yb_hazir then yb_cpu_dal(64,scalar_fallback) else
           generate({'!=',{'&',{'var','__t_cpu_cache',global=globals.__t_cpu_cache,type='u64'},{'num',64,type='u64'},type='u64',operand='u64'},{'num',0,type='u64'},type='i64',operand='u64'})
@@ -8772,7 +10837,7 @@ end
         end
 
         local sparse_indis_dotprod='9f 00 00 f1 0b 07 00 54 9f 04 40 f2 c1 06 00 54 bf 00 00 f1 8d 06 00 54 bf 0c 40 f2 41 06 00 54 ff 00 00 f1 0b 06 00 54 8c fc 42 d3 ff 00 0c eb ac 05 00 54 ed 03 06 aa ee 03 07 aa aa f4 7e d3 0b 00 80 d2 01 e4 04 4f 70 44 c1 ac 72 4c c1 ac 18 04 00 4f 19 04 00 4f 1a 04 00 4f 1b 04 00 4f e6 03 0d aa e8 03 0e aa 4f 08 0b 8b 1f 01 00 f1 40 02 00 54 cc 24 40 78 29 78 6c b8 87 3d 0a 9b 20 0d 04 4e 00 1c 21 6e e2 0c 40 ad 50 94 80 4e 58 94 81 4e 71 94 80 4e 79 94 81 4e e2 0c 41 ad 52 94 80 4e 5a 94 81 4e 73 94 80 4e 7b 94 81 4e 08 05 00 f1 01 fe ff 54 10 86 b8 6e 31 86 b9 6e 52 86 ba 6e 73 86 bb 6e 10 44 81 ac 12 4c 81 ac 6b 41 00 91 7f 01 05 eb 8b fb ff 54 00 00 80 d2 02 00 00 14 00 00 80 92'
-        hex(sparse_indis_dotprod);jump(done);mark(scalar_fallback)
+        Y.simd_call_arm('sparse_indis_dotprod',sparse_indis_dotprod);jump(done);mark(scalar_fallback)
         generate({'call','__t_seyrek_blok_indis_düz',e[3],type='i64'})
         mark(done);return
       end
@@ -8819,7 +10884,7 @@ end
           Y.args_push(e)
           for r=#e[3]-1,0,-1 do pop(r) end
         end
-        hex('04 05 f8 b7 9f 08 40 f2 c1 04 00 54 bf 00 00 f1 8d 04 00 54 bf 0c 40 f2 41 04 00 54 01 e4 04 4f e8 03 05 aa 70 28 df 4c 14 04 00 4f 15 04 00 4f 16 04 00 4f 17 04 00 4f e6 03 01 aa e7 03 04 aa e7 01 00 b4 c0 84 40 fc 00 1c 21 2e 58 20 df 4c 5c 20 df 4c 10 e3 80 4f 31 e3 80 4f 52 e3 80 4f 73 e3 80 4f 94 e3 a0 4f b5 e3 a0 4f d6 e3 a0 4f f7 e3 a0 4f e7 20 00 f1 61 fe ff 54 10 86 b4 4e 31 86 b5 4e 52 86 b6 4e 73 86 b7 4e 10 28 9f 4c 08 41 00 f1 81 fc ff 54 00 00 80 d2 02 00 00 14 00 00 80 92')
+        local yogun_blok_dotprod='04 09 f8 b7 9f 08 40 f2 c1 08 00 54 bf 00 00 f1 8d 08 00 54 bf 0c 40 f2 41 08 00 54 01 e4 04 4f e8 03 05 aa 70 28 df 4c 14 04 00 4f 15 04 00 4f 16 04 00 4f 17 04 00 4f e6 03 01 aa 87 40 00 f1 cb 03 00 54 c0 04 c1 3c 00 1c 21 6e 58 64 40 ad 5a 6c 41 ad 5c 74 42 ad 5e 7c 43 ad 10 e3 80 4f 94 e3 a0 4f 31 e3 80 4f b5 e3 a0 4f 52 e3 80 4f d6 e3 a0 4f 73 e3 80 4f f7 e3 a0 4f 58 64 44 ad 5a 6c 45 ad 5c 74 46 ad 5e 7c 47 ad 10 eb 80 4f 94 eb a0 4f 31 eb 80 4f b5 eb a0 4f 52 eb 80 4f d6 eb a0 4f 73 eb 80 4f f7 eb a0 4f 42 00 04 91 e7 40 00 f1 8a fc ff 54 ff 20 00 b1 01 02 00 54 c0 84 40 fc 00 1c 21 2e 58 64 40 ad 5a 6c 41 ad 5c 74 42 ad 5e 7c 43 ad 10 e3 80 4f 94 e3 a0 4f 31 e3 80 4f b5 e3 a0 4f 52 e3 80 4f d6 e3 a0 4f 73 e3 80 4f f7 e3 a0 4f 42 00 02 91 10 86 b4 4e 31 86 b5 4e 52 86 b6 4e 73 86 b7 4e 10 28 9f 4c 08 41 00 f1 81 f8 ff 54 00 00 80 d2 02 00 00 14 00 00 80 92'; if Y.cekirdek_hiza>0 then local d=(-#code)%Y.cekirdek_hiza; for _=1,d//4 do u32(0xd503201f) end end; hex(yogun_blok_dotprod)
         jump(done);mark(fallback)
         generate({'call','__t_yoğun_blok_düz',e[3],type='i64'})
         mark(done);return
@@ -9051,6 +11116,7 @@ end
       local snippets={
         init_neon='e5 03 03 4b a4 0c 04 4e 02 04 00 4f e3 07 07 4f e6 1f 80 52',
         body_neon='20 00 c0 3d 00 44 a4 4e 00 64 a2 4e 00 6c a3 4e 00 28 61 0e 01 28 21 0e 01 00 00 bd 00 9c 60 0e 00 84 08 0f 80 00 00 bd',
+        body16_neon='20 04 40 ad 25 18 41 ad 00 44 a4 4e 21 44 a4 4e a5 44 a4 4e c6 44 a4 4e 00 28 61 2e 20 28 61 6e a5 28 61 2e c5 28 61 6e 00 48 21 2e a0 48 21 6e 00 00 80 3d 01 c0 20 2e 05 c0 20 6e 21 58 05 4e 81 00 80 3d',
         scalar_neon='25 00 40 b9 a5 28 c3 1a bf 00 00 71 a5 c0 9f 1a e6 1f 80 52 bf 00 06 6b a5 d0 86 1a 05 00 00 39 a5 7c 05 1b a5 7c 08 53 85 00 00 39',
         init_sse2='66 0f ef d2 66 0f 75 db 66 0f 71 d3 08 66 41 0f 6e e0',
         body_sse2='f3 41 0f 6f 02 66 0f e2 c4 66 0f 6f c8 66 0f 66 ca 66 0f db c1 66 0f 6b c0 66 0f ea c3 66 0f 6f c8 66 0f 67 c9 66 0f 7e 08 66 0f d5 c0 66 0f 71 d0 08 66 0f 67 c0 66 41 0f 7e 01',
@@ -9074,6 +11140,15 @@ end
       if profile~='scalar' then hex(assert(snippets['init_'..profile])) end
       if not arm then hex('4c 89 c1') end
       if profile~='scalar' then
+        if arm then
+          local loop16,tail16=label(),label()
+          u32(0xf1004042);condition_branch(tail16,11,0)
+          mark(loop16)
+          hex(snippets.body16_neon)
+          u32(0x91004000);u32(0x91004084);u32(0x91010021);u32(0xf1004042)
+          condition_branch(loop16,10,0)
+          mark(tail16);u32(0xb1004042);condition_branch(done,0,0)
+        end
         mark(loop)
         if arm then u32(0xf100005f | (width<<10));condition_branch(tail,11,0)
         else hex('48 83 fa');bytes(string.char(width));condition_branch(tail,0,0x8c) end
@@ -9401,7 +11476,12 @@ end
         hex('41 81 e3 e6 00 00 00 41 81 fb e6 00 00 00');condition_branch(done,0,0x85)
         hex('f7 c3 00 00 01 00');condition_branch(done,0,0x84)
         hex('41 83 ca 08 f7 c3 00 00 00 40');condition_branch(no_bw,0,0x84)
-        hex('41 83 ca 10');mark(no_bw)
+        hex('41 83 ca 10')
+
+        local no_vbmi2=label()
+        hex('f7 c3 00 00 00 80');condition_branch(no_vbmi2,0,0x84)
+        hex('f7 c1 40 00 00 00');condition_branch(no_vbmi2,0,0x84)
+        hex('41 81 ca 00 20 00 00');mark(no_vbmi2);mark(no_bw)
         hex('f7 c1 00 08 00 00');condition_branch(done,0,0x84)
         hex('41 81 ca 80 00 00 00');mark(done);hex('4c 89 d0 5b')
       end
@@ -10400,6 +12480,8 @@ if arka=='yeni' then
     end,
     cbnz=function(r,l) patches[#patches+1]={#code,l,'cbnz'};u32(0xb5000000|r) end,
     cbz=function(r,l) patches[#patches+1]={#code,l,'cbz'};u32(0xb4000000|r) end,
+    tbz=function(r,bit,l) patches[#patches+1]={#code,l,'tbz'};u32((((bit>>5)&1)<<31)|0x36000000|((bit&31)<<19)|r) end,
+    tbnz=function(r,bit,l) patches[#patches+1]={#code,l,'tbnz'};u32((((bit>>5)&1)<<31)|0x37000000|((bit&31)<<19)|r) end,
     kosul_dal=function(l,c) condition_branch(l,c,0) end,
     kosul_dal64=function(l,c) condition_branch(l,0,0x80|c) end,
     mantik_anlik=H.encode_logical,
@@ -10503,6 +12585,20 @@ for _,fn in ipairs(functions) do
 end
   end
 end
+end
+for _,st in ipairs(Y.simd_stub_order) do
+  if arm then
+    local d=(-#code)%64; for _=1,d//4 do u32(0xd503201f) end
+    mark(st.lbl); hex(st.blob); u32(0xd65f03c0)
+  else
+    Y.hizalar[#Y.hizalar+1]={#code,64,63}
+    mark(st.lbl)
+    hex('58')
+    if st.frame<128 then hex('48 89 44 24');bytes(string.char(st.frame))
+    else hex('48 89 84 24');u32(st.frame) end
+    hex(st.blob)
+    hex('c2 08 00')
+  end
 end
 local process_entry
 if linux then
@@ -10672,6 +12768,11 @@ for _,p in ipairs(patches) do
   elseif kind=='adr' then
     local d=dest-at;assert(d>=-1048576 and d<1048576,'metin uzaklığı aşıldı')
     v=0x10000000 | ((d&3)<<29) | (((d>>2)&0x7ffff)<<5)
+  elseif kind=='tbz' or kind=='tbnz' then
+    local delta=dest-at;assert(delta%4==0);local d=delta//4
+    assert(d>=-8192 and d<8192,'tbz uzaklığı aşıldı')
+    local orig=code[at+1]|(code[at+2]<<8)|(code[at+3]<<16)|(code[at+4]<<24)
+    v=(orig&0xfff8001f)|((d&0x3fff)<<5)
   else
     local delta=dest-at;assert(delta%4==0);local d=delta//4
     local compare=kind=='cbz' or kind=='cbnz'
@@ -10697,6 +12798,7 @@ if symbol_map then
 
   local f=assert(io.open(symbol_map,'w'))
   for _,fn in ipairs(functions) do f:write(string.format('%x %s\n',labels[entries[fn[1]]],fn[1])) end
+  for _,st in ipairs(Y.simd_stub_order) do f:write(string.format('%x %s\n',labels[st.lbl],st.lbl)) end
   f:close()
 end
 local used={};for _,r in ipairs(relocations) do used[r[2]]=true end
