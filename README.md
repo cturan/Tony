@@ -14,9 +14,9 @@ Here are its current ratings:
 
 ## Download
 
-- [Windows x86_64 AVX2](https://github.com/cturan/Tony/releases/download/2.0/tony-2.0-windows-x86_64-avx2.exe)
-- [Windows x86_64 AVX](https://github.com/cturan/Tony/releases/download/2.0/tony-2.0-windows-x86_64-avx.exe)
-- [macOS Apple silicon](https://github.com/cturan/Tony/releases/download/2.0/tony-2.0-macos-arm64-neon)
+- [Windows x86_64 AVX2](https://github.com/cturan/Tony/releases/download/2.1/tony-2.1-windows-x86_64-avx2.exe)
+- [Windows x86_64 AVX](https://github.com/cturan/Tony/releases/download/2.1/tony-2.1-windows-x86_64-avx.exe)
+- [macOS Apple silicon](https://github.com/cturan/Tony/releases/download/2.1/tony-2.1-macos-arm64-neon)
 
 Other builds are on the [releases page](https://github.com/cturan/Tony/releases).
 

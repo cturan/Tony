@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")"
 
-VERSION=2.0
+VERSION=2.1
 NET=netv5.tnns
 JOBS=${JOBS:-4}
 
