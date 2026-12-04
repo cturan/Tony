@@ -22,7 +22,7 @@ Other builds are on the [releases page](https://github.com/cturan/Tony/releases)
 
 ## Build
 
-Lua 5.4 or newer.
+Lua 5.4 or newer. Download [`netv5.tnns`](https://github.com/cturan/Tony/releases/download/2.1/netv5.tnns) from the releases page into this directory first (or omit `--gom netv5.tnns` and pass `EvalFile` at runtime).
 
 ```sh
 lua t.lua tony.t --arch macos --cpu arm64 --instruction neon --gom netv5.tnns --pgo pgo.uci --output tony
@@ -60,7 +60,8 @@ All code in this repository is written from scratch. The following works
 informed the design:
 
 - **Search, pruning, NNUE:** ideas from the chess programming literature and
-  open-source engines, especially [Stockfish](https://github.com/official-stockfish/Stockfish).
+  open-source engines, especially [Stockfish](https://github.com/official-stockfish/Stockfish),
+  and [Triumviratus](https://github.com/Tors3/Triumviratus) for the material input experts.
 - **Syzygy probing:** inspired by Ronald de Man's tablebase code. The Syzygy
   tablebases themselves are his work.
 - **NNUE training data:** positions were sampled from three sources: the
@@ -74,5 +75,3 @@ informed the design:
   - Cooper, Harvey & Kennedy (2001), *A Simple, Fast Dominance Algorithm*
   - Wimmer & Franz (2010), *Linear Scan Register Allocation on SSA Form*
   - Granlund & Montgomery (1994), *Division by Invariant Integers using Multiplication*
-
-  ![](https://cturan.dev/b/tony-github.svg)
